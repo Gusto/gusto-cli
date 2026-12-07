@@ -99,6 +99,7 @@ describe("compiled binary", () => {
       "config",
       "upgrade",
       "api",
+      "mcp",
     ]) {
       expect(result.stdout).toContain(cmd);
     }
@@ -230,6 +231,41 @@ describe("auth required commands without a token", () => {
     const result = await run(argv);
     expect(result.exitCode).toBe(3);
     expect(JSON.parse(result.stdout.trim()).error.code).toBe("no_access_token");
+  });
+
+  // Each `mcp` subcommand dispatches its handler (exit 3 at the auth check), not commander's exit 2.
+  test.each([
+    ["tools list", ["mcp", "tools", "list"]],
+    ["tools show", ["mcp", "tools", "show", "get_company"]],
+    ["tools refresh", ["mcp", "tools", "refresh"]],
+    ["call --confirm", ["mcp", "call", "get_company", "--confirm"]],
+  ])("mcp %s without a token returns no_access_token (exit 3)", async (_name, argv) => {
+    const result = await run(argv);
+    expect(result.exitCode).toBe(3);
+    expect(JSON.parse(result.stdout.trim()).error.code).toBe("no_access_token");
+  });
+
+  test("mcp call with no tool list is gated in agent mode", async () => {
+    const result = await run(["mcp", "call", "get_company"]);
+    expect(result.exitCode).toBe(8);
+    expect(JSON.parse(result.stdout.trim()).error.code).toBe("confirmation_required");
+    expect(result.stderr).toContain("treating get_company as not read-only");
+  });
+
+  test("mcp call --dry-run previews offline with read_only unknown", async () => {
+    const result = await run(["mcp", "call", "get_company", "--args", '{"a":1}', "--dry-run"]);
+    expect(result.exitCode).toBe(0);
+    expect(JSON.parse(result.stdout.trim()).data).toEqual({
+      tool: "get_company",
+      arguments: { a: 1 },
+      read_only: null,
+    });
+  });
+
+  test("mcp call rejects non-object --args (exit 7)", async () => {
+    const result = await run(["mcp", "call", "get_company", "--args", "[1]"]);
+    expect(result.exitCode).toBe(7);
+    expect(JSON.parse(result.stdout.trim()).error.code).toBe("invalid_args");
   });
 
   // Exit 7 rather than the exit 3 above: the uuid is rejected before auth is even resolved, which

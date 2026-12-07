@@ -255,6 +255,7 @@ type LoginFn = (env: Environment, deps: Parameters<typeof login>[1]) => Promise<
 export interface AuthLoginDeps {
   login?: LoginFn;
   installSkills?: typeof maybeInstallSkillsAfterLogin;
+  paths?: ConfigPaths;
 }
 
 export function authLoginHandler(
@@ -318,6 +319,8 @@ export function authLoginHandler(
     } catch (err) {
       return toResult(err);
     }
+    // A new sign-in can be a different user or company, so the previous login's tool list goes.
+    await clearToolsCache(defaultEnv(globals.env), deps.paths).catch(() => {});
     // The grant comes from the OAuth app registration, so a fresh token holding one of these means the
     // registration drifted, and signing in again would get it right back.
     const moneyMovement = findMoneyMovementScopes(parseScopes(data.scope));

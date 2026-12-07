@@ -2,7 +2,14 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { clearToolsCache, mcpToolsCachePath, readToolsCache, writeToolsCache } from "./mcp-tools-cache.ts";
+import {
+  buildToolsCache,
+  clearToolsCache,
+  isToolsCacheStale,
+  mcpToolsCachePath,
+  readToolsCache,
+  writeToolsCache,
+} from "./mcp-tools-cache.ts";
 import { VERSION } from "./version.ts";
 
 let dir: string;
@@ -83,6 +90,20 @@ describe("mcp tools cache", () => {
     const cache = await readToolsCache("sandbox", paths);
     expect(cache?.tools).toHaveLength(1);
     expect(cache?.tools[0]?.annotations).toEqual({ destructiveHint: true });
+  });
+
+  test("treats a cache with an unparseable fetched_at as missing", async () => {
+    await writeFile(
+      mcpToolsCachePath("sandbox", paths),
+      JSON.stringify({ cli_version: VERSION, fetched_at: "whenever", tools: [{ name: "a" }] }),
+    );
+    expect(await readToolsCache("sandbox", paths)).toBeUndefined();
+  });
+
+  test("a cache is stale after a day", () => {
+    const cache = buildToolsCache([], new Date("2026-01-01T00:00:00Z"));
+    expect(isToolsCacheStale(cache, new Date("2026-01-01T23:00:00Z"))).toBe(false);
+    expect(isToolsCacheStale(cache, new Date("2026-01-02T01:00:00Z"))).toBe(true);
   });
 
   test("writes the file owner-only", async () => {

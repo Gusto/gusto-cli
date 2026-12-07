@@ -537,6 +537,31 @@ describe("listMcpTools", () => {
     }
   });
 
+  test("a response without a tools array is an invalid response", async () => {
+    const { restore } = stubGlobalFetch([{ status: 200, body: { jsonrpc: "2.0", id: 1, result: {} } }]);
+    try {
+      const result = await listMcpTools(sandbox, stdinAuth());
+      expect(result.ok).toBe(false);
+      if (result.ok) throw new Error("unreachable");
+      expect(result.error.code).toBe("mcp_invalid_response");
+    } finally {
+      restore();
+    }
+  });
+
+  test("drops malformed tool entries", async () => {
+    const { restore } = stubGlobalFetch([
+      { status: 200, body: toolsListEnvelope([{ name: "ok" }, { description: "no name" }, "nope", null]) },
+    ]);
+    try {
+      const result = await listMcpTools(sandbox, stdinAuth());
+      if (!result.ok) throw new Error("unreachable");
+      expect(result.data.map((t) => t.name)).toEqual(["ok"]);
+    } finally {
+      restore();
+    }
+  });
+
   test("a rejected credential maps to the same auth error as a tool call", async () => {
     const { restore } = stubGlobalFetch([{ status: 200, body: errorEnvelope(-32000, "Unauthorized") }]);
     try {

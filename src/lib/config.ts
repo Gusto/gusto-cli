@@ -107,17 +107,21 @@ export async function readConfig(paths: ConfigPaths = configPaths()): Promise<Us
 }
 
 export async function writeConfig(cfg: UserConfig, paths: ConfigPaths = configPaths()): Promise<void> {
+  await writeFileAtomic(paths.dir, paths.file, stringify(stripUndefined(cfg)));
+}
+
+export async function writeFileAtomic(dir: string, file: string, contents: string): Promise<void> {
   const { mkdir, writeFile, rename, rm } = await import("node:fs/promises");
-  await mkdir(paths.dir, { recursive: true, mode: 0o700 });
+  await mkdir(dir, { recursive: true, mode: 0o700 });
   // Write to a uniquely-named temp file and rename into place: POSIX rename on the same
   // filesystem is atomic, so a concurrent reader can never observe a half-written file.
   // Suffix includes pid + a UUID so two concurrent writes in the same process (or across
   // processes with recycled PIDs) don't step on each other's temp file.
-  const tmp = `${paths.file}.${process.pid}.${randomUUID()}.tmp`;
+  const tmp = `${file}.${process.pid}.${randomUUID()}.tmp`;
   try {
     // Mode at creation, not a follow-up chmod: never expose the file at the umask default.
-    await writeFile(tmp, stringify(stripUndefined(cfg)), { mode: 0o600 });
-    await rename(tmp, paths.file);
+    await writeFile(tmp, contents, { mode: 0o600 });
+    await rename(tmp, file);
   } catch (err) {
     // Best-effort tmp cleanup; don't shadow the real error.
     await rm(tmp, { force: true }).catch(() => {});

@@ -10,6 +10,7 @@ import { defaultEnv, resolveMcpBaseUrl } from "./env.ts";
 import { ExitCode } from "./exit-codes.ts";
 import type { Environment, GlobalFlags } from "./global-flags.ts";
 import { toResult } from "./handle-api-error.ts";
+import { type McpToolDef, normalizeTools } from "./mcp-tools-cache.ts";
 import type { CommandResult } from "./runner.ts";
 
 export type CallMcpToolOpts = AuthOpts;
@@ -91,14 +92,11 @@ export async function callMcpTool(
   return sendRpc(opened.session, "tools/call", { name: toolName, arguments: args }, toolName);
 }
 
-export async function listMcpTools(
-  globals: GlobalFlags,
-  opts: CallMcpToolOpts,
-): Promise<CommandResult<Record<string, unknown>[]>> {
+export async function listMcpTools(globals: GlobalFlags, opts: CallMcpToolOpts): Promise<CommandResult<McpToolDef[]>> {
   const opened = await openMcpSession(globals, opts);
   if (!opened.ok) return opened.result;
 
-  const tools: Record<string, unknown>[] = [];
+  const tools: McpToolDef[] = [];
   let cursor: string | undefined;
   for (let page = 0; page < MAX_TOOL_LIST_PAGES; page++) {
     const result = await sendRpc(opened.session, "tools/list", cursor ? { cursor } : {}, "tools/list");
@@ -111,7 +109,7 @@ export async function listMcpTools(
         error: { code: "mcp_invalid_response", message: "tools/list response is missing a `tools` array" },
       };
     }
-    tools.push(...data.tools.filter((t): t is Record<string, unknown> => typeof t === "object" && t !== null));
+    tools.push(...normalizeTools(data.tools));
     if (typeof data.nextCursor !== "string" || data.nextCursor.length === 0) return { ok: true, data: tools };
     cursor = data.nextCursor;
   }

@@ -31,7 +31,7 @@ import { ExitCode, type ExitCodeValue } from "./lib/exit-codes.ts";
 import { feedbackNudgeWithDefaults } from "./lib/feedback-nudge.ts";
 import type { Environment, GlobalFlags } from "./lib/global-flags.ts";
 import { type StreamSinks, defaultSinks, emit, outputOptionsFrom, resolveOutputMode } from "./lib/output.ts";
-import { flushStdout } from "./lib/runner.ts";
+import { flushBeforeExit } from "./lib/runner.ts";
 import { SKIP_AUTO_UPDATE_ENV } from "./lib/upgrade.ts";
 import { VERSION } from "./lib/version.ts";
 
@@ -236,8 +236,7 @@ async function main(argv: string[]): Promise<void> {
           // never fail a command over its feedback nudge
         }
       }
-      process.exitCode = code;
-      await flushStdout();
+      await flushBeforeExit(code);
       process.exit(code);
     }
     const message = err instanceof Error ? err.message : String(err);

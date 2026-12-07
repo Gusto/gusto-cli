@@ -1,12 +1,12 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { ExitCode } from "../lib/exit-codes.ts";
 import type { callMcpTool, listMcpTools } from "../lib/mcp.ts";
-import { readToolsCache, writeToolsCache } from "../lib/mcp-tools-cache.ts";
+import { normalizeTools, readToolsCache, writeToolsCache } from "../lib/mcp-tools-cache.ts";
 import type { CommandContext } from "../lib/runner.ts";
-import { TEST_CONTEXT as agentCtx, okData as data } from "../lib/test-support.ts";
+import { TEST_CONTEXT as agentCtx, captureSinks, okData as data } from "../lib/test-support.ts";
 import {
   type McpDeps,
   mcpCallHandler,
@@ -43,7 +43,7 @@ function fakes(tools: unknown[] = serverTools) {
   const state = { lists: 0, calls: [] as { name: string; args: Record<string, unknown> }[] };
   const list = (async () => {
     state.lists += 1;
-    return { ok: true, data: tools as Record<string, unknown>[] };
+    return { ok: true, data: normalizeTools(tools) };
   }) as typeof listMcpTools;
   const call = (async (_g, _o, name: string, args: Record<string, unknown>) => {
     state.calls.push({ name, args });
@@ -52,6 +52,12 @@ function fakes(tools: unknown[] = serverTools) {
   const deps: McpDeps = { paths, list, call };
   return { state, deps };
 }
+
+function failingList(code: string, exitCode: (typeof ExitCode)[keyof typeof ExitCode] = ExitCode.Network) {
+  return (async () => ({ ok: false, exitCode, error: { code, message: `${code} happened` } })) as typeof listMcpTools;
+}
+
+const quietCtx = (): CommandContext => ({ ...agentCtx, sinks: captureSinks().sinks });
 
 describe("mcp tools list", () => {
   test("fetches on first use, caches, and serves the second call from the cache", async () => {
@@ -118,6 +124,39 @@ describe("mcp tools list", () => {
   });
 });
 
+describe("mcp tools list - degraded paths", () => {
+  test("a stale fallback says so on stderr", async () => {
+    const { deps } = fakes();
+    await writeToolsCache("sandbox", serverTools, paths, new Date("2026-01-01T00:00:00Z"));
+    const { sinks, stderr } = captureSinks();
+    const failing: McpDeps = {
+      ...deps,
+      now: () => new Date("2026-01-03T00:00:00Z"),
+      list: failingList("network_error"),
+    };
+    const result = await mcpToolsListHandler({}, failing)({ ...agentCtx, sinks });
+    expect(result.ok).toBe(true);
+    expect(stderr.buffer).toContain("couldn't refresh the MCP tool list");
+    expect(stderr.buffer).toContain("2026-01-01T00:00:00.000Z");
+  });
+
+  test("an unwritable cache still returns the fresh list and warns", async () => {
+    const { deps } = fakes();
+    const blocker = path.join(dir, "not-a-dir");
+    await writeFile(blocker, "x");
+    const { sinks, stderr } = captureSinks();
+    const result = await mcpToolsListHandler(
+      {},
+      { ...deps, paths: { dir: blocker, file: path.join(blocker, "c") } },
+    )({
+      ...agentCtx,
+      sinks,
+    });
+    expect(data(result).count).toBe(3);
+    expect(stderr.buffer).toContain("couldn't save the MCP tool list");
+  });
+});
+
 describe("mcp tools show", () => {
   test("returns the input schema and annotations", async () => {
     const { deps } = fakes();
@@ -144,6 +183,15 @@ describe("mcp tools refresh", () => {
     await mcpToolsRefreshHandler({}, deps)(agentCtx);
     expect(state.lists).toBe(2);
     expect((await readToolsCache("sandbox", paths))?.tools).toHaveLength(3);
+  });
+
+  test("surfaces a failure even when a cache exists", async () => {
+    const { deps } = fakes();
+    await writeToolsCache("sandbox", serverTools, paths);
+    const result = await mcpToolsRefreshHandler({}, { ...deps, list: failingList("network_error") })(quietCtx());
+    expect(result.ok).toBe(false);
+    if (result.ok) throw new Error("unreachable");
+    expect(result.error.code).toBe("network_error");
   });
 
   test("does not mix sandbox and production caches", async () => {
@@ -194,39 +242,64 @@ describe("mcp call", () => {
     expect(state.calls).toHaveLength(1);
   });
 
-  test("--dry-run previews without calling, and needs no --confirm", async () => {
+  test("--dry-run previews from the cache without calling or listing", async () => {
     const { state, deps } = fakes();
-    const d = data(await mcpCallHandler("update_compensation", { args: '{"a":1}', dryRun: true }, deps)(agentCtx));
-    expect(d).toEqual({ tool: "update_compensation", arguments: { a: 1 }, read_only: false });
+    await writeToolsCache("sandbox", serverTools, paths);
+    const write = data(await mcpCallHandler("update_compensation", { args: '{"a":1}', dryRun: true }, deps)(agentCtx));
+    expect(write).toEqual({ tool: "update_compensation", arguments: { a: 1 }, read_only: false });
+    const read = data(await mcpCallHandler("get_company", { dryRun: true }, deps)(agentCtx));
+    expect(read.read_only).toBe(true);
+    expect(state.calls).toHaveLength(0);
+    expect(state.lists).toBe(0);
+  });
+
+  test("--dry-run reports read_only as unknown when there is no fresh cache, without going online", async () => {
+    const { state, deps } = fakes();
+    const d = data(await mcpCallHandler("get_company", { dryRun: true }, deps)(agentCtx));
+    expect(d.read_only).toBeNull();
+    expect(state.lists).toBe(0);
+  });
+
+  test("a list that can't load gates the call instead of failing it", async () => {
+    const { sinks, stderr } = captureSinks();
+    const { state, deps } = fakes();
+    const failing: McpDeps = { ...deps, list: failingList("network_error") };
+    const result = await mcpCallHandler("get_company", {}, failing)({ ...agentCtx, sinks });
+    expect(result.ok).toBe(false);
+    if (result.ok) throw new Error("unreachable");
+    expect(result.error.code).toBe("confirmation_required");
+    expect(stderr.buffer).toContain("treating get_company as not read-only");
     expect(state.calls).toHaveLength(0);
   });
 
-  test("--dry-run still previews when the tool list can't be loaded", async () => {
-    const deps: McpDeps = {
-      paths,
-      list: (async () => ({
-        ok: false,
-        exitCode: ExitCode.Auth,
-        error: { code: "no_access_token", message: "sign in" },
-      })) as typeof listMcpTools,
-    };
-    const result = await mcpCallHandler("get_company", { dryRun: true }, deps)(agentCtx);
+  test("--confirm still runs the call when the list can't load", async () => {
+    const { state, deps } = fakes();
+    const failing: McpDeps = { ...deps, list: failingList("network_error") };
+    const result = await mcpCallHandler("get_company", { confirm: true }, failing)(quietCtx());
     expect(result.ok).toBe(true);
+    expect(state.calls).toHaveLength(1);
   });
 
-  test("a real call surfaces a list failure instead of guessing", async () => {
-    const deps: McpDeps = {
-      paths,
-      list: (async () => ({
-        ok: false,
-        exitCode: ExitCode.Auth,
-        error: { code: "no_access_token", message: "sign in" },
-      })) as typeof listMcpTools,
+  test("a stale cache never lets a tool skip the gate when the refresh fails", async () => {
+    const { state, deps } = fakes();
+    await writeToolsCache("sandbox", serverTools, paths, new Date("2026-01-01T00:00:00Z"));
+    const failing: McpDeps = {
+      ...deps,
+      now: () => new Date("2026-01-03T00:00:00Z"),
+      list: failingList("network_error"),
     };
-    const result = await mcpCallHandler("get_company", {}, deps)(agentCtx);
+    const result = await mcpCallHandler("get_company", {}, failing)(quietCtx());
     expect(result.ok).toBe(false);
     if (result.ok) throw new Error("unreachable");
-    expect(result.error.code).toBe("no_access_token");
+    expect(result.error.code).toBe("confirmation_required");
+    expect(state.calls).toHaveLength(0);
+  });
+
+  test("the gate message doesn't claim the tool is known to write", async () => {
+    const { deps } = fakes();
+    const result = await mcpCallHandler("update_compensation", { args: "{}" }, deps)(agentCtx);
+    if (result.ok) throw new Error("unreachable");
+    expect(result.error.message).toContain("MCP tool update_compensation (not marked read-only)");
   });
 
   test("invalid JSON in --args is a validation error before any request", async () => {
@@ -258,28 +331,26 @@ describe("mcp call", () => {
 });
 
 describe("tool summaries", () => {
-  test("keeps the first sentence", () => {
-    expect(summaryOf("List employees. Supports paging and filters.")).toBe("List employees.");
+  test("keeps a short first paragraph whole", () => {
+    expect(summaryOf("Lists employees, e.g. active ones. Supports paging.")).toBe(
+      "Lists employees, e.g. active ones. Supports paging.",
+    );
   });
 
   test("keeps only the first paragraph", () => {
     expect(summaryOf("Get a company\n\nLong details follow")).toBe("Get a company");
   });
 
-  test("joins a hard-wrapped first sentence", () => {
-    expect(summaryOf("Estimates the credit from how many\nemployees qualify. More.")).toBe(
+  test("joins a hard-wrapped first paragraph", () => {
+    expect(summaryOf("Estimates the credit from how many\nemployees qualify.")).toBe(
       "Estimates the credit from how many employees qualify.",
     );
   });
 
-  test("does not split on a period inside a token", () => {
-    expect(summaryOf("Reads v1.2 data for the company. More.")).toBe("Reads v1.2 data for the company.");
-  });
-
-  test("caps a long first sentence", () => {
+  test("truncates a long paragraph at a word boundary", () => {
     const s = summaryOf(`${"word ".repeat(100)}end.`);
     expect(s.length).toBeLessThanOrEqual(160);
-    expect(s.endsWith("…")).toBe(true);
+    expect(s).toMatch(/word…$/);
   });
 
   test("handles a missing description", () => {

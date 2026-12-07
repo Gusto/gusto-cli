@@ -4,18 +4,23 @@ import type { ConfigPaths } from "../lib/config.ts";
 import { agentWriteGate } from "../lib/confirm.ts";
 import { defaultEnv } from "../lib/env.ts";
 import { ExitCode } from "../lib/exit-codes.ts";
-import { type GlobalFlags, readGlobalFlags } from "../lib/global-flags.ts";
+import { readGlobalFlags } from "../lib/global-flags.ts";
 import { callMcpTool, listMcpTools } from "../lib/mcp.ts";
 import {
   type McpToolDef,
   type McpToolsCache,
-  normalizeTool,
+  buildToolsCache,
+  isToolsCacheStale,
   readToolsCache,
   writeToolsCache,
 } from "../lib/mcp-tools-cache.ts";
-import { type CommandHandler, type CommandResult, runCommand, runReadCommand } from "../lib/runner.ts";
-
-const CACHE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+import {
+  type CommandContext,
+  type CommandHandler,
+  type CommandResult,
+  runCommand,
+  runReadCommand,
+} from "../lib/runner.ts";
 
 export interface McpDeps {
   paths?: ConfigPaths;
@@ -38,33 +43,48 @@ interface CallOpts extends McpOpts {
   confirm?: boolean;
 }
 
-type Loaded = { ok: true; cache: McpToolsCache } | { ok: false; result: CommandResult<never> };
+interface LoadOptions {
+  refresh?: boolean;
+  allowStale?: boolean;
+}
+
+type Failure = Extract<CommandResult<never>, { ok: false }>;
+
+type Loaded = { ok: true; cache: McpToolsCache } | { ok: false; result: Failure };
 
 const isReadOnly = (tool: McpToolDef | undefined): boolean => tool?.annotations?.readOnlyHint === true;
 
-function isStale(cache: McpToolsCache, now: Date): boolean {
-  const fetched = Date.parse(cache.fetched_at);
-  return Number.isNaN(fetched) || now.getTime() - fetched > CACHE_MAX_AGE_MS;
-}
+const errorText = (err: unknown): string => (err instanceof Error ? err.message : String(err));
 
-// `force` surfaces a failed fetch; otherwise a failed refresh falls back to a stale cache.
-async function loadTools(globals: GlobalFlags, opts: McpOpts, deps: McpDeps, force: boolean): Promise<Loaded> {
+async function loadTools(
+  { globals, sinks }: CommandContext,
+  opts: McpOpts,
+  deps: McpDeps,
+  { refresh = false, allowStale = true }: LoadOptions = {},
+): Promise<Loaded> {
   const env = defaultEnv(globals.env);
   const now = deps.now?.() ?? new Date();
-  const cached = force ? undefined : await readToolsCache(env, deps.paths);
-  if (cached && !isStale(cached, now)) return { ok: true, cache: cached };
+  const cached = refresh ? undefined : await readToolsCache(env, deps.paths);
+  if (cached && !isToolsCacheStale(cached, now)) return { ok: true, cache: cached };
 
   const list = deps.list ?? listMcpTools;
   const listed = await list(globals, { tokenStdin: opts.tokenStdin });
   if (!listed.ok) {
-    if (cached) return { ok: true, cache: cached };
+    if (cached && allowStale) {
+      sinks.stderr.write(
+        `warning: couldn't refresh the MCP tool list (${listed.error.message}); using the list from ${cached.fetched_at}\n`,
+      );
+      return { ok: true, cache: cached };
+    }
     return { ok: false, result: listed };
   }
   try {
-    return { ok: true, cache: await writeToolsCache(env, listed.data, deps.paths, deps.now) };
-  } catch {
-    const tools = listed.data.map(normalizeTool).filter((t): t is McpToolDef => t !== undefined);
-    return { ok: true, cache: { cli_version: "", fetched_at: now.toISOString(), tools } };
+    return { ok: true, cache: await writeToolsCache(env, listed.data, deps.paths, now) };
+  } catch (err) {
+    sinks.stderr.write(
+      `warning: couldn't save the MCP tool list, so the next command fetches it again: ${errorText(err)}\n`,
+    );
+    return { ok: true, cache: buildToolsCache(listed.data, now) };
   }
 }
 
@@ -73,10 +93,10 @@ const SUMMARY_MAX_CHARS = 160;
 // Full descriptions run to several KB each, so `list` carries one line and `show` carries the rest.
 export function summaryOf(description: string | undefined): string {
   const paragraph = ((description ?? "").trim().split(/\n\s*\n/)[0] ?? "").replace(/\s+/g, " ");
-  const firstSentence = paragraph.match(/^.*?[.!?](?=\s|$)/)?.[0] ?? paragraph;
-  return firstSentence.length > SUMMARY_MAX_CHARS
-    ? `${firstSentence.slice(0, SUMMARY_MAX_CHARS - 1).trimEnd()}…`
-    : firstSentence;
+  if (paragraph.length <= SUMMARY_MAX_CHARS) return paragraph;
+  const cut = paragraph.slice(0, SUMMARY_MAX_CHARS - 1);
+  const lastSpace = cut.lastIndexOf(" ");
+  return `${(lastSpace > 0 ? cut.slice(0, lastSpace) : cut).trimEnd()}…`;
 }
 
 function summarize(tool: McpToolDef) {
@@ -84,14 +104,14 @@ function summarize(tool: McpToolDef) {
 }
 
 export function mcpToolsListHandler(opts: ToolsListOpts, deps: McpDeps = {}): CommandHandler {
-  return async ({ globals }) => {
-    const loaded = await loadTools(globals, opts, deps, opts.refresh === true);
+  return async (ctx) => {
+    const loaded = await loadTools(ctx, opts, deps, { refresh: opts.refresh === true });
     if (!loaded.ok) return loaded.result;
     const tools = [...loaded.cache.tools].sort((a, b) => a.name.localeCompare(b.name)).map(summarize);
     return {
       ok: true,
       data: {
-        environment: defaultEnv(globals.env),
+        environment: defaultEnv(ctx.globals.env),
         fetched_at: loaded.cache.fetched_at,
         count: tools.length,
         tools,
@@ -101,8 +121,8 @@ export function mcpToolsListHandler(opts: ToolsListOpts, deps: McpDeps = {}): Co
 }
 
 export function mcpToolsShowHandler(name: string, opts: McpOpts, deps: McpDeps = {}): CommandHandler {
-  return async ({ globals }) => {
-    const loaded = await loadTools(globals, opts, deps, false);
+  return async (ctx) => {
+    const loaded = await loadTools(ctx, opts, deps);
     if (!loaded.ok) return loaded.result;
     const tool = loaded.cache.tools.find((t) => t.name === name);
     if (!tool) return toolNotListed(name);
@@ -121,13 +141,13 @@ export function mcpToolsShowHandler(name: string, opts: McpOpts, deps: McpDeps =
 }
 
 export function mcpToolsRefreshHandler(opts: McpOpts, deps: McpDeps = {}): CommandHandler {
-  return async ({ globals }) => {
-    const loaded = await loadTools(globals, opts, deps, true);
+  return async (ctx) => {
+    const loaded = await loadTools(ctx, opts, deps, { refresh: true });
     if (!loaded.ok) return loaded.result;
     return {
       ok: true,
       data: {
-        environment: defaultEnv(globals.env),
+        environment: defaultEnv(ctx.globals.env),
         fetched_at: loaded.cache.fetched_at,
         count: loaded.cache.tools.length,
       },
@@ -183,27 +203,32 @@ function parseArgs(
 }
 
 export function mcpCallHandler(name: string, opts: CallOpts, deps: McpDeps = {}): CommandHandler {
-  return async ({ globals }) => {
+  return async (ctx) => {
     const parsed = parseArgs(opts.args);
     if (!parsed.ok) return parsed.result;
 
-    // Fail closed: only a tool the server declares read-only skips the confirmation gate.
-    const loaded = await loadTools(globals, opts, deps, false);
-    if (!loaded.ok && !opts.dryRun) return loaded.result;
-    const tool = loaded.ok ? loaded.cache.tools.find((t) => t.name === name) : undefined;
-    const readOnly = isReadOnly(tool);
-
     if (opts.dryRun) {
+      const cached = await readToolsCache(defaultEnv(ctx.globals.env), deps.paths);
+      const fresh = cached && !isToolsCacheStale(cached, deps.now?.() ?? new Date()) ? cached : undefined;
+      const readOnly = fresh ? isReadOnly(fresh.tools.find((t) => t.name === name)) : null;
       return { ok: true, data: { tool: name, arguments: parsed.args, read_only: readOnly } };
     }
 
-    if (!readOnly) {
-      const gate = agentWriteGate(globals, `MCP tool ${name}`, { confirm: opts.confirm, dryRun: opts.dryRun });
+    // Fail closed: only a fresh server list marking the tool read-only skips the confirmation gate.
+    const loaded = await loadTools(ctx, opts, deps, { allowStale: false });
+    if (!loaded.ok) {
+      ctx.sinks.stderr.write(
+        `warning: couldn't load the MCP tool list (${loaded.result.error.message}); treating ${name} as not read-only\n`,
+      );
+    }
+    const tool = loaded.ok ? loaded.cache.tools.find((t) => t.name === name) : undefined;
+    if (!isReadOnly(tool)) {
+      const gate = agentWriteGate(ctx.globals, `MCP tool ${name} (not marked read-only)`, { confirm: opts.confirm });
       if (gate) return gate;
     }
 
     const call = deps.call ?? callMcpTool;
-    return call(globals, { tokenStdin: opts.tokenStdin }, name, parsed.args);
+    return call(ctx.globals, { tokenStdin: opts.tokenStdin }, name, parsed.args);
   };
 }
 
@@ -234,7 +259,7 @@ Examples:
 
   tools
     .command("show <tool>")
-    .description("Show one tool's description and input schema")
+    .description("Show one tool's full description, schemas and annotations")
     .option(...TOKEN_STDIN_OPT)
     .action((name: string, opts: McpOpts) =>
       runReadCommand("gusto mcp tools show", readGlobalFlags(parent.opts(), opts), mcpToolsShowHandler(name, opts)),
@@ -250,7 +275,7 @@ Examples:
 
   cmd
     .command("call <tool>")
-    .description("Call any MCP tool by name; returns the result unchanged")
+    .description("Call any MCP tool by name and print its result")
     .option("--args <json>", "Tool arguments as a JSON object")
     .option(...TOKEN_STDIN_OPT)
     .option(...DRY_RUN_OPT)
@@ -259,10 +284,10 @@ Examples:
       "after",
       `
 Look up a tool's arguments with 'gusto mcp tools show <tool>'.
-Tools the server doesn't mark read-only need --confirm when an agent runs this.
+Tools the server doesn't mark read-only, and tools missing from the list, need --confirm when an agent runs\nthis. --dry-run previews the call from the cached list without contacting the server.
 
 Examples:
-  $ gusto mcp call list_employees
+  $ gusto mcp call get_company
   $ gusto mcp call get_employee --args '{"employee_uuid":"00000000-0000-4000-8000-000000000000"}'
 `,
     )

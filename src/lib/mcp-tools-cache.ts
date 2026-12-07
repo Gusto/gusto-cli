@@ -1,6 +1,5 @@
-import { randomUUID } from "node:crypto";
 import path from "node:path";
-import { type ConfigPaths, configPaths } from "./config.ts";
+import { type ConfigPaths, configPaths, writeFileAtomic } from "./config.ts";
 import type { Environment } from "./global-flags.ts";
 import { VERSION } from "./version.ts";
 
@@ -27,6 +26,8 @@ export interface McpToolsCache {
 }
 
 const BOOLEAN_HINTS = ["readOnlyHint", "destructiveHint", "idempotentHint", "openWorldHint"] as const;
+
+const CACHE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
 export function mcpToolsCachePath(env: Environment, paths: ConfigPaths = configPaths()): string {
   return path.join(paths.dir, `mcp-tools.${env}.json`);
@@ -59,7 +60,19 @@ export function normalizeTool(value: unknown): McpToolDef | undefined {
   return tool;
 }
 
-/** Undefined when the cache is absent, unreadable, or written by another CLI version. */
+export function normalizeTools(values: unknown[]): McpToolDef[] {
+  return values.map(normalizeTool).filter((t): t is McpToolDef => t !== undefined);
+}
+
+export function buildToolsCache(tools: McpToolDef[], now: Date = new Date()): McpToolsCache {
+  return { cli_version: VERSION, fetched_at: now.toISOString(), tools };
+}
+
+export function isToolsCacheStale(cache: McpToolsCache, now: Date = new Date()): boolean {
+  return now.getTime() - Date.parse(cache.fetched_at) > CACHE_MAX_AGE_MS;
+}
+
+/** Undefined when the cache is absent, unreadable, undated, or written by another CLI version. */
 export async function readToolsCache(
   env: Environment,
   paths: ConfigPaths = configPaths(),
@@ -73,33 +86,19 @@ export async function readToolsCache(
     return undefined;
   }
   if (!isRecord(parsed) || parsed.cli_version !== VERSION || !Array.isArray(parsed.tools)) return undefined;
-  const tools = parsed.tools.map(normalizeTool).filter((t): t is McpToolDef => t !== undefined);
-  const fetched_at = typeof parsed.fetched_at === "string" ? parsed.fetched_at : "";
-  return { cli_version: VERSION, fetched_at, tools };
+  const { fetched_at } = parsed;
+  if (typeof fetched_at !== "string" || Number.isNaN(Date.parse(fetched_at))) return undefined;
+  return { cli_version: VERSION, fetched_at, tools: normalizeTools(parsed.tools) };
 }
 
 export async function writeToolsCache(
   env: Environment,
-  tools: unknown[],
+  tools: McpToolDef[],
   paths: ConfigPaths = configPaths(),
-  now: () => Date = () => new Date(),
+  now: Date = new Date(),
 ): Promise<McpToolsCache> {
-  const { mkdir, writeFile, rename, rm } = await import("node:fs/promises");
-  const cache: McpToolsCache = {
-    cli_version: VERSION,
-    fetched_at: now().toISOString(),
-    tools: tools.map(normalizeTool).filter((t): t is McpToolDef => t !== undefined),
-  };
-  await mkdir(paths.dir, { recursive: true, mode: 0o700 });
-  const file = mcpToolsCachePath(env, paths);
-  const tmp = `${file}.${process.pid}.${randomUUID()}.tmp`;
-  try {
-    await writeFile(tmp, JSON.stringify(cache), { mode: 0o600 });
-    await rename(tmp, file);
-  } catch (err) {
-    await rm(tmp, { force: true }).catch(() => {});
-    throw err;
-  }
+  const cache = buildToolsCache(tools, now);
+  await writeFileAtomic(paths.dir, mcpToolsCachePath(env, paths), JSON.stringify(cache));
   return cache;
 }
 

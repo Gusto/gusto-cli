@@ -439,6 +439,45 @@ describe("authLoginHandler - --target / GUSTO_SKILLS_TARGET override", () => {
     expect(cap.get()?.force).toBe(true);
   });
 
+  test("a successful login clears that environment's cached MCP tool list", async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "gusto-login-cache-"));
+    const paths = { dir, file: path.join(dir, "config.toml") };
+    try {
+      await writeToolsCache("sandbox", [{ name: "get_company" }], paths);
+      await writeToolsCache("production", [{ name: "get_company" }], paths);
+      const { sinks } = captureSinks();
+      const result = await authLoginHandler(
+        {},
+        { login: fakeLogin, installSkills: async () => undefined, paths },
+      )({
+        ...ctx,
+        sinks,
+      });
+      expect(result.ok).toBe(true);
+      expect(await readToolsCache("sandbox", paths)).toBeUndefined();
+      expect(await readToolsCache("production", paths)).toBeDefined();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("a failed login keeps the cached MCP tool list", async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "gusto-login-cache-"));
+    const paths = { dir, file: path.join(dir, "config.toml") };
+    try {
+      await writeToolsCache("sandbox", [{ name: "get_company" }], paths);
+      const { sinks } = captureSinks();
+      const failingLogin = () => Promise.reject(new Error("denied"));
+      await authLoginHandler(
+        {},
+        { login: failingLogin, installSkills: async () => undefined, paths },
+      )({ ...ctx, sinks });
+      expect(await readToolsCache("sandbox", paths)).toBeDefined();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   describe("GUSTO_SKILLS_TARGET env var", () => {
     let saved: string | undefined;
     beforeEach(() => {

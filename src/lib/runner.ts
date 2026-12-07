@@ -76,13 +76,15 @@ export function flushStdout(stream: EndableStream = process.stdout, timeoutMs = 
   });
 }
 
+export function flushBeforeExit(code: number): Promise<void> {
+  // A flush that times out lets the process end on its own, so the status must already be set.
+  process.exitCode = code;
+  return flushStdout();
+}
+
 const defaultDeps: RunnerDeps = {
   exit: (code) => process.exit(code) as never,
-  flush: (code) => {
-    // A flush that times out lets the process end on its own, so the status must already be set.
-    process.exitCode = code;
-    return flushStdout();
-  },
+  flush: flushBeforeExit,
 };
 
 /** Run a command that may mutate state. A bare `--fields` (discovery) is rejected up front,
