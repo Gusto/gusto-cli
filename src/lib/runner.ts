@@ -48,10 +48,41 @@ export interface RunnerDeps {
   sinks?: StreamSinks;
   /** Injected clock for the feedback-nudge throttle; tests advance it to cross the 24h window. */
   now?: () => number;
+  flush?: (code: number) => Promise<void>;
+}
+
+const FLUSH_TIMEOUT_MS = 30_000;
+
+interface EndableStream {
+  isTTY?: boolean;
+  end: (cb: () => void) => void;
+}
+
+// `process.exit` drops whatever a pipe hasn't read yet, which cut piped output off at 64 KB.
+export function flushStdout(stream: EndableStream = process.stdout, timeoutMs = FLUSH_TIMEOUT_MS): Promise<void> {
+  if (stream.isTTY) return Promise.resolve();
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, timeoutMs);
+    timer.unref?.();
+    try {
+      stream.end(() => {
+        clearTimeout(timer);
+        resolve();
+      });
+    } catch {
+      clearTimeout(timer);
+      resolve();
+    }
+  });
 }
 
 const defaultDeps: RunnerDeps = {
   exit: (code) => process.exit(code) as never,
+  flush: (code) => {
+    // A flush that times out lets the process end on its own, so the status must already be set.
+    process.exitCode = code;
+    return flushStdout();
+  },
 };
 
 /** Run a command that may mutate state. A bare `--fields` (discovery) is rejected up front,
@@ -175,6 +206,7 @@ async function run<T>(
     // never fail a command over its feedback nudge
   }
 
+  await deps.flush?.(code);
   return deps.exit(code);
 }
 

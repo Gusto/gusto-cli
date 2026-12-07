@@ -7,6 +7,7 @@ import { defaultEnv, getAccessToken } from "../lib/env.ts";
 import { ExitCode } from "../lib/exit-codes.ts";
 import { type Environment, type GlobalFlags, readGlobalFlags } from "../lib/global-flags.ts";
 import { toResult } from "../lib/handle-api-error.ts";
+import { clearToolsCache } from "../lib/mcp-tools-cache.ts";
 import { oauthHttp } from "../lib/oauth/context.ts";
 import { type SignInUrlEvent, type TokenInfo, companyUuidFromTokenInfo, login } from "../lib/oauth/login.ts";
 import { findMissingScopes, findMoneyMovementScopes } from "../lib/oauth/required-scopes.ts";
@@ -347,12 +348,14 @@ export function authLoginHandler(
   };
 }
 
-export function authLogoutHandler(deps: { store?: TokenStore } = {}): CommandHandler {
+export function authLogoutHandler(deps: { store?: TokenStore; paths?: ConfigPaths } = {}): CommandHandler {
   return async ({ globals, sinks }) => {
     try {
       const store = deps.store ?? resolveStore();
       const env = defaultEnv(globals.env);
       const data = await performLogout(store, env);
+      // Best-effort: a stuck cache file must not fail a logout that already worked.
+      await clearToolsCache(env, deps.paths).catch(() => {});
       // The default flip means `gusto auth logout` (no --env) targets production. A
       // session under the other env stays on disk and the user may think they're fully
       // logged out - point them at it. Fires even when this env was cleared, so a

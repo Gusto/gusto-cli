@@ -40,14 +40,19 @@ const RPC_NOT_FOUND = -32001;
 const RPC_BAD_REQUEST = -32002;
 const RPC_RATE_LIMIT = -32003;
 
-export async function callMcpTool(
+const MAX_TOOL_LIST_PAGES = 50;
+
+interface McpSession {
+  client: ReturnType<typeof buildApiClient>;
+  auth: ResolvedAuthContext;
+}
+
+async function openMcpSession(
   globals: GlobalFlags,
   opts: CallMcpToolOpts,
-  toolName: string,
-  args: Record<string, unknown>,
-): Promise<CommandResult> {
+): Promise<{ ok: true; session: McpSession } | { ok: false; result: CommandResult<never> }> {
   const resolved = await resolveAuthToken(globals, opts);
-  if (!resolved.ok) return resolved.result;
+  if (!resolved.ok) return { ok: false, result: resolved.result };
 
   const environment = defaultEnv(globals.env);
   const client = buildApiClient(globals, {
@@ -57,20 +62,64 @@ export async function callMcpTool(
     auth: { tokenSource: resolved.source, environment },
     onUnauthorized: reactiveRefreshHook(globals, opts, resolved.source, environment),
   });
+  return { ok: true, session: { client, auth: { tokenSource: resolved.source, environment } } };
+}
 
-  const body = {
-    jsonrpc: "2.0" as const,
-    id: crypto.randomUUID(),
-    method: "tools/call",
-    params: { name: toolName, arguments: args },
-  };
-
+async function sendRpc(
+  { client, auth }: McpSession,
+  method: string,
+  params: Record<string, unknown>,
+  label: string,
+): Promise<CommandResult> {
+  const body = { jsonrpc: "2.0" as const, id: crypto.randomUUID(), method, params };
   try {
     const response = await client.post<unknown>("/", body);
-    return interpretJsonRpc(response.body, toolName, { tokenSource: resolved.source, environment });
+    return interpretJsonRpc(response.body, label, auth);
   } catch (err) {
     return toResult(err);
   }
+}
+
+export async function callMcpTool(
+  globals: GlobalFlags,
+  opts: CallMcpToolOpts,
+  toolName: string,
+  args: Record<string, unknown>,
+): Promise<CommandResult> {
+  const opened = await openMcpSession(globals, opts);
+  if (!opened.ok) return opened.result;
+  return sendRpc(opened.session, "tools/call", { name: toolName, arguments: args }, toolName);
+}
+
+export async function listMcpTools(
+  globals: GlobalFlags,
+  opts: CallMcpToolOpts,
+): Promise<CommandResult<Record<string, unknown>[]>> {
+  const opened = await openMcpSession(globals, opts);
+  if (!opened.ok) return opened.result;
+
+  const tools: Record<string, unknown>[] = [];
+  let cursor: string | undefined;
+  for (let page = 0; page < MAX_TOOL_LIST_PAGES; page++) {
+    const result = await sendRpc(opened.session, "tools/list", cursor ? { cursor } : {}, "tools/list");
+    if (!result.ok) return result;
+    const data = result.data as { tools?: unknown; nextCursor?: unknown } | null;
+    if (typeof data !== "object" || data === null || !Array.isArray(data.tools)) {
+      return {
+        ok: false,
+        exitCode: ExitCode.ApiServer,
+        error: { code: "mcp_invalid_response", message: "tools/list response is missing a `tools` array" },
+      };
+    }
+    tools.push(...data.tools.filter((t): t is Record<string, unknown> => typeof t === "object" && t !== null));
+    if (typeof data.nextCursor !== "string" || data.nextCursor.length === 0) return { ok: true, data: tools };
+    cursor = data.nextCursor;
+  }
+  return {
+    ok: false,
+    exitCode: ExitCode.ApiServer,
+    error: { code: "mcp_invalid_response", message: "tools/list kept returning a cursor; stopped paging" },
+  };
 }
 
 function interpretJsonRpc(body: unknown, toolName: string, auth: ResolvedAuthContext): CommandResult {
@@ -103,18 +152,24 @@ function parseTextBlock(text: string): unknown {
   }
 }
 
-function unwrapResult(rpc: JsonRpcSuccess): CommandResult {
-  const { content } = rpc.result as { content?: unknown };
-  if (!Array.isArray(content) || content.length === 0) {
-    return { ok: true, data: rpc.result };
-  }
-  const textBlocks = content.filter(
+function textBlocksOf(content: unknown): { type: "text"; text: string }[] {
+  if (!Array.isArray(content)) return [];
+  return content.filter(
     (c): c is { type: "text"; text: string } =>
       typeof c === "object" &&
       c !== null &&
       (c as { type?: unknown }).type === "text" &&
       typeof (c as { text?: unknown }).text === "string",
   );
+}
+
+function unwrapResult(rpc: JsonRpcSuccess): CommandResult {
+  const { content, isError } = rpc.result as { content?: unknown; isError?: unknown };
+  const textBlocks = textBlocksOf(content);
+  if (isError === true) {
+    const message = textBlocks.map((b) => b.text).join("\n") || "The tool returned an error";
+    return { ok: false, exitCode: ExitCode.ApiClient, error: { code: "mcp_tool_error", message } };
+  }
   if (textBlocks.length === 0) return { ok: true, data: rpc.result };
   if (textBlocks.length === 1) return { ok: true, data: parseTextBlock(textBlocks[0]!.text) };
   return { ok: true, data: textBlocks.map((b) => parseTextBlock(b.text)) };
