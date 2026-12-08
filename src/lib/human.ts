@@ -25,3 +25,23 @@ export function table(headers: string[], rows: Cell[][]): string {
       .trimEnd();
   return [line(headers), ...rows.map(line)].join("\n");
 }
+
+/** Render a list response as a table, one row per object entry. Cells are stringified so a
+ * non-string value can't break the padding. An empty list renders `emptyText`; a body that isn't an
+ * array falls back to pretty JSON, the same output a command without a renderer gets. */
+export function listTable(
+  data: unknown,
+  headers: string[],
+  toRow: (item: Record<string, unknown>) => unknown[],
+  emptyText: string,
+): string {
+  if (!Array.isArray(data)) return JSON.stringify(data, null, 2);
+  const items = data.filter(
+    (d): d is Record<string, unknown> => typeof d === "object" && d !== null && !Array.isArray(d),
+  );
+  if (items.length === 0) return emptyText;
+  return table(
+    headers,
+    items.map((item) => toRow(item).map((v) => (v === null || v === undefined || v === "" ? null : String(v)))),
+  );
+}

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { pagedRouter, stubGlobalFetch, TEST_AUTH, TEST_CONTEXT } from "../lib/test-support.ts";
-import { contractorListHandler, contractorPaymentsHandler } from "./contractor.ts";
+import { contractorListHandler, contractorPaymentsHandler, renderContractorList } from "./contractor.ts";
 
 const CONTRACTOR_UUID = "11111111-1111-1111-1111-111111111111";
 
@@ -88,5 +88,44 @@ describe("contractorPaymentsHandler", () => {
     expect(result.exitCode).toBe(7);
     expect(stub.calls).toHaveLength(0);
     expect(result.error.hint).toBe("run `gusto contractor list` to get a real contractor_uuid");
+  });
+});
+
+describe("renderContractorList", () => {
+  test("names individuals by first/last and businesses by business_name", () => {
+    const out = renderContractorList([
+      {
+        uuid: "c-1",
+        type: "Individual",
+        first_name: "Ada",
+        last_name: "Lovelace",
+        wage_type: "Hourly",
+        is_active: true,
+        start_date: "2026-01-05",
+      },
+      { uuid: "c-2", type: "Business", business_name: "Acme LLC", wage_type: "Fixed", is_active: false },
+    ]);
+    expect(out.split("\n")).toEqual([
+      "Name          UUID  Type        Wage type  Status    Start date",
+      "Ada Lovelace  c-1   Individual  Hourly     active    2026-01-05",
+      "Acme LLC      c-2   Business    Fixed      inactive",
+    ]);
+  });
+
+  test("says so when there are no contractors", () => {
+    expect(renderContractorList([])).toBe("No contractors.");
+  });
+
+  test("the list handler attaches it and keeps next for a partial walk", async () => {
+    restoreList = stubGlobalFetch(
+      pagedRouter(
+        Array.from({ length: 150 }, (_, i) => ({ uuid: `c${i}` })),
+        { withHeaders: true },
+      ),
+    ).restore;
+    const result = await contractorListHandler({ ...TEST_AUTH })(TEST_CONTEXT);
+    if (!result.ok) throw new Error("expected ok");
+    expect(result.next).toBeDefined();
+    expect(result.human?.().split("\n")).toHaveLength(101);
   });
 });
