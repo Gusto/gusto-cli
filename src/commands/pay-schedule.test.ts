@@ -318,13 +318,24 @@ describe("renderPayScheduleList", () => {
         anchor_pay_date: "2026-01-09",
         active: true,
       },
-      { uuid: "ps-2", custom_name: "Salaried", frequency: "Monthly", anchor_pay_date: "2026-01-30", active: false },
+      {
+        uuid: "ps-2",
+        name: "Monthly",
+        custom_name: "Salaried",
+        frequency: "Monthly",
+        anchor_pay_date: "2026-01-30",
+        active: false,
+      },
     ]);
     expect(out.split("\n")).toEqual([
       "Name              UUID  Frequency         Anchor pay date  Status",
       "Every other week  ps-1  Every other week  2026-01-09       active",
       "Salaried          ps-2  Monthly           2026-01-30       inactive",
     ]);
+  });
+
+  test("falls back to name when custom_name is blank", () => {
+    expect(renderPayScheduleList([{ uuid: "ps-1", name: "Monthly", custom_name: "" }])).toContain("Monthly  ps-1");
   });
 
   test("says so when there are no pay schedules", () => {

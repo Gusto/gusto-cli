@@ -27,6 +27,10 @@ describe("renderPayrollList", () => {
     ]);
   });
 
+  test("labels external payrolls as external", () => {
+    expect(renderPayrollList([{ ...processed, external: true }])).toContain("  external  ");
+  });
+
   test("adds a Gross column only when totals are included", () => {
     const out = renderPayrollList([{ ...processed, totals: { gross_pay: "1234.56" } }, draft]);
     expect(out.split("\n")).toEqual([
@@ -34,6 +38,12 @@ describe("renderPayrollList", () => {
       "pr-1  2026-01-16  2026-01-01 to 2026-01-15  regular    processed    1234.56",
       "pr-2  2026-01-30  2026-01-16 to 2026-01-31  off-cycle  unprocessed",
     ]);
+  });
+
+  test("marks a calculated draft and leaves missing fields blank", () => {
+    expect(renderPayrollList([{ uuid: "pr-3", processed: false, calculated_at: "2026-01-28T10:00:00Z" }])).toBe(
+      "UUID  Check date  Pay period  Type  Status\npr-3                                calculated",
+    );
   });
 
   test("says so when no payrolls match", () => {

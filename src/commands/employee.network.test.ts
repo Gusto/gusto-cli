@@ -59,6 +59,13 @@ describe("employeeListHandler", () => {
     expect(d.employees.map((e) => e.uuid)).toEqual(["a1", "a2"]);
   });
 
+  test("attaches the human list renderer", async () => {
+    stub(200, FIXTURE);
+    const result = await employeeListHandler({ ...auth })(ctx);
+    if (!result.ok) throw new Error("expected ok");
+    expect(result.human?.()).toStartWith("4 employees: 2 active, 1 onboarding, 1 terminated (showing active)");
+  });
+
   test("--status all returns every record", async () => {
     stub(200, FIXTURE);
     const d = okData(await employeeListHandler({ ...auth, status: "all" })(ctx)) as unknown as EmployeeListData;

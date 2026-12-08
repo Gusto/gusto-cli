@@ -1085,7 +1085,7 @@ function primaryJobTitle(e: EmployeeRecord): unknown {
 export function renderEmployeeList(data: EmployeeListData): string {
   const s = data.summary;
   const summary = s
-    ? `${s.total} employees: ${s.active} active, ${s.onboarding} onboarding, ${s.terminated} terminated (showing ${s.filter_applied})`
+    ? `${s.total} ${s.total === 1 ? "employee" : "employees"}: ${s.active} active, ${s.onboarding} onboarding, ${s.terminated} terminated (showing ${s.filter_applied})`
     : "";
   const rows = listTable(
     data.employees,

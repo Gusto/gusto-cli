@@ -201,6 +201,18 @@ describe("renderEmployeeList", () => {
     ]);
   });
 
+  test("falls back to the first job and singularizes a one-person roster", () => {
+    const out = renderEmployeeList(
+      buildEmployeeList(
+        [{ uuid: "e-3", first_name: "Ada", onboarding_status: "onboarding_completed", jobs: [{ title: "Analyst" }] }],
+        "all",
+        true,
+      ),
+    );
+    expect(out).toStartWith("1 employee: 1 active");
+    expect(out).toContain("Ada   e-3   active  Analyst");
+  });
+
   test("omits the summary when the walk didn't cover the whole roster", () => {
     const out = renderEmployeeList(buildEmployeeList(employees, "all", false));
     expect(out.startsWith("Name")).toBe(true);
