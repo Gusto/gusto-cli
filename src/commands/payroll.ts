@@ -217,8 +217,8 @@ interface PayrollTotals {
 }
 interface PayrollShowComp {
   employee_uuid?: string;
-  first_name?: string;
-  last_name?: string;
+  first_name?: unknown;
+  last_name?: unknown;
   gross_pay?: string;
   net_pay?: string;
 }
@@ -252,10 +252,13 @@ function cell(value: unknown): string | null {
   return value === null || value === undefined ? null : String(value);
 }
 
+// eslint-disable-next-line no-control-regex
+const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f]+/g;
+
 function employeeName(c: PayrollShowComp): string | null {
   const name = [c.first_name, c.last_name]
     .filter((part): part is string => typeof part === "string")
-    .map((part) => part.trim())
+    .map((part) => part.replace(CONTROL_CHARS, " ").trim())
     .filter((part) => part !== "")
     .join(" ");
   return name === "" ? null : name;
@@ -293,12 +296,7 @@ export function renderPayrollShow(data: unknown): string {
     : [];
   const compTable = table(
     ["Employee", "UUID", "Gross", "Net"],
-    comps.map((c) => [
-      employeeName(c) ?? cell(c.employee_uuid),
-      cell(c.employee_uuid),
-      cell(c.gross_pay),
-      cell(c.net_pay),
-    ]),
+    comps.map((c) => [employeeName(c), cell(c.employee_uuid), cell(c.gross_pay), cell(c.net_pay)]),
   );
   const compSection = compTable
     ? `Employee compensations\n${compTable}`
