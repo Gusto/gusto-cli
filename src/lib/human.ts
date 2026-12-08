@@ -2,6 +2,8 @@
 // simple columnar tables. Kept dependency-free and color-agnostic so command renderers
 // can compose them; callers decide section titles, ordering, and which fields to show.
 
+import { formatHuman } from "./output.ts";
+
 type Cell = string | null | undefined;
 
 /** Render aligned `key  value` lines, dropping any pair whose value is null/undefined.
@@ -28,14 +30,14 @@ export function table(headers: string[], rows: Cell[][]): string {
 
 /** Render a list response as a table, one row per object entry. Cells are stringified so a
  * non-string value can't break the padding. An empty list renders `emptyText`; a body that isn't an
- * array falls back to pretty JSON, the same output a command without a renderer gets. */
+ * array gets the same output a command without a renderer gets. */
 export function listTable(
   data: unknown,
   headers: string[],
   toRow: (item: Record<string, unknown>) => unknown[],
   emptyText: string,
 ): string {
-  if (!Array.isArray(data)) return JSON.stringify(data, null, 2);
+  if (!Array.isArray(data)) return formatHuman(data);
   const items = data.filter(
     (d): d is Record<string, unknown> => typeof d === "object" && d !== null && !Array.isArray(d),
   );

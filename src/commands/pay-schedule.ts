@@ -186,7 +186,7 @@ export function renderPayScheduleList(data: unknown): string {
     data,
     ["Name", "UUID", "Frequency", "Anchor pay date", "Status"],
     (ps) => [
-      ps.custom_name ?? ps.name,
+      typeof ps.custom_name === "string" && ps.custom_name !== "" ? ps.custom_name : ps.name,
       ps.uuid,
       ps.frequency,
       ps.anchor_pay_date,

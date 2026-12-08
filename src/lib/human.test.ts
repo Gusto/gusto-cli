@@ -82,5 +82,7 @@ describe("listTable", () => {
 
   test("falls back to pretty JSON for a body that isn't an array", () => {
     expect(listTable({ error: "odd" }, headers, toRow, "none")).toBe(JSON.stringify({ error: "odd" }, null, 2));
+    expect(listTable(null, headers, toRow, "none")).toBe("");
+    expect(listTable("plain text", headers, toRow, "none")).toBe("plain text");
   });
 });

@@ -1335,6 +1335,12 @@ export function payrollUpdateHandler(
   };
 }
 
+function payrollType(p: Record<string, unknown>): string | null {
+  if (p.external === true) return "external";
+  if (typeof p.off_cycle !== "boolean") return null;
+  return p.off_cycle ? "off-cycle" : "regular";
+}
+
 /** Render `payroll list` as one row per payroll. The Gross column appears only when some payroll
  * carries totals (`--include totals`), so a plain list doesn't show an empty column. */
 export function renderPayrollList(data: unknown): string {
@@ -1342,7 +1348,7 @@ export function renderPayrollList(data: unknown): string {
   const hasTotals = payrolls.some((p) => isRecord(p.totals));
   const headers = ["UUID", "Check date", "Pay period", "Type", "Status", ...(hasTotals ? ["Gross"] : [])];
   return listTable(
-    data,
+    Array.isArray(data) ? payrolls : data,
     headers,
     (p) => {
       const period = isRecord(p.pay_period) ? p.pay_period : undefined;
@@ -1350,7 +1356,7 @@ export function renderPayrollList(data: unknown): string {
         p.uuid ?? p.payroll_uuid,
         p.check_date,
         period?.start_date && period?.end_date ? `${period.start_date} to ${period.end_date}` : null,
-        typeof p.off_cycle === "boolean" ? (p.off_cycle ? "off-cycle" : "regular") : null,
+        payrollType(p),
         payrollStatus(p),
       ];
       return hasTotals ? [...row, isRecord(p.totals) ? p.totals.gross_pay : null] : row;
