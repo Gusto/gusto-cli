@@ -135,6 +135,21 @@ describe("renderPayrollShow", () => {
     expect(out).toMatch(/Alex Rivera\s+ee-1\s+1600\.00\s+1200\.00/);
   });
 
+  test("prefers the preferred first name, matching employee list", () => {
+    const out = renderPayrollShow({
+      uuid: "pay-1",
+      employee_compensations: [
+        { employee_uuid: "ee-1", first_name: "Alexander", preferred_first_name: "Alex", last_name: "Rivera" },
+        { employee_uuid: "ee-2", first_name: "Samuel", preferred_first_name: " ", last_name: "Chen" },
+        { employee_uuid: "ee-3", first_name: "Jordan", preferred_first_name: "\u001b", last_name: "Lee" },
+      ],
+    });
+    expect(out).toMatch(/^Alex Rivera +ee-1$/m);
+    expect(out).not.toContain("Alexander");
+    expect(out).toMatch(/^Samuel Chen +ee-2$/m);
+    expect(out).toMatch(/^Jordan Lee +ee-3$/m);
+  });
+
   test("uses whichever name part is present", () => {
     const out = renderPayrollShow({
       uuid: "pay-1",
