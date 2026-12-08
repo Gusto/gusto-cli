@@ -894,8 +894,8 @@ Examples:
       "after",
       `
 Company-scoped: reads /v1/companies/{company}/payrolls/blockers. In agent mode (--agent, --json,
-or piped stdout) it returns the blockers array verbatim (identical to
-'gusto api request GET /v1/companies/{company}/payrolls/blockers'). In a terminal it prints a
+or piped stdout without --human) it returns the blockers array verbatim, identical to
+'gusto api request GET /v1/companies/{company}/payrolls/blockers'. In human mode it prints a
 summary line and a table instead, unless --fields is passed.
 An empty array means the company has no outstanding blockers and can run payroll. This is a
 company-wide readiness check, distinct from per-payroll risk blockers. For per-payroll blockers,
@@ -1378,7 +1378,8 @@ export function payrollBlockersHandler(opts: PayrollBlockersOpts): CommandHandle
 
 function blockerText(value: unknown): string | null {
   if (value === null || value === undefined) return null;
-  return typeof value === "string" || typeof value === "number" ? String(value) : JSON.stringify(value);
+  if (typeof value === "string") return value.trim() === "" ? null : value;
+  return typeof value === "number" ? String(value) : JSON.stringify(value);
 }
 
 /** Render `payroll blockers` for a terminal: a status line when there are none, otherwise a count
