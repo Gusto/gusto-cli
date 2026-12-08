@@ -771,9 +771,11 @@ describe("renderPayrollBlockers", () => {
     const out = renderPayrollBlockers([
       { key: "structured", message: { text: "nested" } },
       { error_key: "other_shape" },
+      { key: "", message: "  " },
     ]);
     expect(out).toContain('{"text":"nested"}');
     expect(out).toContain('{"error_key":"other_shape"}');
+    expect(out).toContain('{"key":"","message":"  "}');
     expect(out).not.toContain("[object Object]");
   });
 
