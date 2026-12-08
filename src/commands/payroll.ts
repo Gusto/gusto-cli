@@ -218,6 +218,7 @@ interface PayrollTotals {
 interface PayrollShowComp {
   employee_uuid?: string;
   first_name?: unknown;
+  preferred_first_name?: unknown;
   last_name?: unknown;
   gross_pay?: string;
   net_pay?: string;
@@ -254,12 +255,13 @@ function cell(value: unknown): string | null {
 
 const UNSAFE_NAME_CHARS = /[\p{Cc}\u2028\u2029\u202a-\u202e\u2066-\u2069]+/gu;
 
+function cleanNamePart(part: unknown): string {
+  return typeof part === "string" ? part.replace(UNSAFE_NAME_CHARS, " ").trim() : "";
+}
+
 function employeeName(c: PayrollShowComp): string | null {
-  const name = [c.first_name, c.last_name]
-    .filter((part): part is string => typeof part === "string")
-    .map((part) => part.replace(UNSAFE_NAME_CHARS, " ").trim())
-    .filter((part) => part !== "")
-    .join(" ");
+  const first = cleanNamePart(c.preferred_first_name) || cleanNamePart(c.first_name);
+  const name = [first, cleanNamePart(c.last_name)].filter((part) => part !== "").join(" ");
   return name === "" ? null : name;
 }
 
