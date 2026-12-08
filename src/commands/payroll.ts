@@ -252,12 +252,12 @@ function cell(value: unknown): string | null {
   return value === null || value === undefined ? null : String(value);
 }
 
-const CONTROL_CHARS = /[\p{Cc}\u2028\u2029\u202a-\u202e\u2066-\u2069]+/gu;
+const UNSAFE_NAME_CHARS = /[\p{Cc}\u2028\u2029\u202a-\u202e\u2066-\u2069]+/gu;
 
 function employeeName(c: PayrollShowComp): string | null {
   const name = [c.first_name, c.last_name]
     .filter((part): part is string => typeof part === "string")
-    .map((part) => part.replace(CONTROL_CHARS, " ").trim())
+    .map((part) => part.replace(UNSAFE_NAME_CHARS, " ").trim())
     .filter((part) => part !== "")
     .join(" ");
   return name === "" ? null : name;
