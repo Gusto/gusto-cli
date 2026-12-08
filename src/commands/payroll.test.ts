@@ -124,6 +124,44 @@ describe("renderPayrollShow", () => {
     expect(out).toContain("1600");
   });
 
+  test("names each compensation row and keeps the UUID alongside it", () => {
+    const out = renderPayrollShow({
+      uuid: "pay-1",
+      employee_compensations: [
+        { employee_uuid: "ee-1", first_name: "Alex", last_name: "Rivera", gross_pay: "1600.00", net_pay: "1200.00" },
+      ],
+    });
+    expect(out).toMatch(/Employee\s+UUID\s+Gross\s+Net/);
+    expect(out).toMatch(/Alex Rivera\s+ee-1\s+1600\.00\s+1200\.00/);
+  });
+
+  test("uses whichever name part is present", () => {
+    const out = renderPayrollShow({
+      uuid: "pay-1",
+      employee_compensations: [
+        { employee_uuid: "ee-1", first_name: "Alex", last_name: " " },
+        { employee_uuid: "ee-2", last_name: "Rivera" },
+      ],
+    });
+    expect(out).toMatch(/Alex\s+ee-1/);
+    expect(out).toMatch(/Rivera\s+ee-2/);
+  });
+
+  test("falls back to the UUID when the name is missing or not a string", () => {
+    const out = renderPayrollShow({
+      uuid: "pay-1",
+      employee_compensations: [
+        { employee_uuid: "ee-1", gross_pay: "10.00" },
+        { employee_uuid: "ee-2", first_name: "", last_name: null },
+        { employee_uuid: "ee-3", first_name: 42 },
+      ],
+    });
+    expect(out).toMatch(/ee-1\s+ee-1\s+10\.00/);
+    expect(out).toMatch(/ee-2\s+ee-2/);
+    expect(out).toMatch(/ee-3\s+ee-3/);
+    expect(out).not.toContain("42");
+  });
+
   test("shows a not-yet-calculated hint when there are no compensations", () => {
     const out = renderPayrollShow({ uuid: "pay-1", processed: false, employee_compensations: [] });
     expect(out).toContain("has been calculated");
