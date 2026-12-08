@@ -141,10 +141,12 @@ describe("renderPayrollShow", () => {
       employee_compensations: [
         { employee_uuid: "ee-1", first_name: "Alex", last_name: " " },
         { employee_uuid: "ee-2", last_name: "Rivera" },
+        { employee_uuid: "ee-3", first_name: " ", last_name: "Chen" },
       ],
     });
-    expect(out).toMatch(/Alex\s+ee-1/);
-    expect(out).toMatch(/Rivera\s+ee-2/);
+    expect(out).toMatch(/^Alex +ee-1$/m);
+    expect(out).toMatch(/^Rivera +ee-2$/m);
+    expect(out).toMatch(/^Chen +ee-3$/m);
   });
 
   test("leaves the Employee cell blank when the name is missing or not a string", () => {
@@ -168,9 +170,11 @@ describe("renderPayrollShow", () => {
       employee_compensations: [
         { employee_uuid: "ee-1", first_name: "\u001b[31mAlex", last_name: "Ri\nvera", gross_pay: "10.00" },
         { employee_uuid: "ee-2", first_name: "\u001b\r\t", gross_pay: "20.00" },
+        { employee_uuid: "ee-3", first_name: "\u202eSam", last_name: "Chen\u2028", gross_pay: "30.00" },
       ],
     });
-    for (const ch of ["\u001b", "\r", "\t"]) expect(out).not.toContain(ch);
+    for (const ch of ["\u001b", "\r", "\t", "\u202e", "\u2028"]) expect(out).not.toContain(ch);
+    expect(out).toMatch(/^Sam Chen +ee-3 +30\.00$/m);
     expect(out).toMatch(/^\[31mAlex Ri vera +ee-1 +10\.00$/m);
     expect(out).toMatch(/^ +ee-2 +20\.00$/m);
   });

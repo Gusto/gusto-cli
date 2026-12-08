@@ -252,8 +252,7 @@ function cell(value: unknown): string | null {
   return value === null || value === undefined ? null : String(value);
 }
 
-// eslint-disable-next-line no-control-regex
-const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f]+/g;
+const CONTROL_CHARS = /[\p{Cc}\u2028\u2029\u202a-\u202e\u2066-\u2069]+/gu;
 
 function employeeName(c: PayrollShowComp): string | null {
   const name = [c.first_name, c.last_name]
