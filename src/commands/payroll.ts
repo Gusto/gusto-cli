@@ -893,8 +893,9 @@ Examples:
     .addHelpText(
       "after",
       `
-Company-scoped: reads /v1/companies/{company}/payrolls/blockers and returns the blockers
-array verbatim (identical to 'gusto api request GET /v1/companies/{company}/payrolls/blockers').
+Company-scoped: reads /v1/companies/{company}/payrolls/blockers. With --agent/--json it returns
+the blockers array verbatim (identical to 'gusto api request GET /v1/companies/{company}/payrolls/blockers');
+in a terminal it prints a summary line and a table instead.
 An empty array means the company has no outstanding blockers and can run payroll. This is a
 company-wide readiness check, distinct from per-payroll risk blockers. For per-payroll blockers,
 use 'gusto payroll list --include risk_blockers': submission blockers appear on unprocessed
@@ -1364,12 +1365,28 @@ export interface PayrollBlockersOpts {
  * passed through untouched so output matches the raw `api request GET .../payrolls/blockers`. */
 export function payrollBlockersHandler(opts: PayrollBlockersOpts): CommandHandler {
   return async ({ globals }) => {
-    return fetchCompanyResource(
+    const result = await fetchCompanyResource(
       globals,
       { tokenStdin: opts.tokenStdin, companyUuid: opts.companyUuid },
       (ctx) => `/v1/companies/${ctx.companyUuid}/payrolls/blockers`,
     );
+    if (!result.ok) return result;
+    return { ...result, human: () => renderPayrollBlockers(result.data) };
   };
+}
+
+/** Render `payroll blockers` for a terminal: a status line when there are none, otherwise a count
+ * and a key/message table. A body that isn't an array falls back to pretty JSON, and an entry that
+ * isn't an object still gets a row so no blocker is hidden. */
+export function renderPayrollBlockers(data: unknown): string {
+  if (!Array.isArray(data)) return JSON.stringify(data, null, 2);
+  if (data.length === 0) return "No payroll blockers; this company can run payroll.";
+  const rows = data.map((b) => (isRecord(b) ? [cell(b.key), cell(b.message)] : [null, JSON.stringify(b)]));
+  const summary =
+    data.length === 1
+      ? "1 payroll blocker; resolve it before payroll can run."
+      : `${data.length} payroll blockers; resolve them before payroll can run.`;
+  return `${summary}\n\n${table(["Blocker", "Message"], rows)}`;
 }
 
 export function payrollShowHandler(payrollUuid: string | undefined, opts: PayrollShowOpts): CommandHandler {
