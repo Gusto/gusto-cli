@@ -835,7 +835,7 @@ All filters are optional. Defaults: processed and unprocessed regular payrolls, 
     .command("show [payroll_uuid]")
     // Agents reach for `get` first and hit "unknown command" and stop - alias it to show.
     .alias("get")
-    .description("Show one payroll (company-scoped); totals and taxes are opt-in via --include")
+    .description("Show one payroll (company-scoped); totals come back once calculated, taxes are opt-in via --include")
     .option("--include <attrs>", `Include extra attributes: ${SHOW_INCLUDE_OPTIONS.join(", ")} - comma-separate`)
     .option("--company-uuid <uuid>", "Company UUID (overrides GUSTO_COMPANY_UUID)")
     .option(...TOKEN_STDIN_OPT)
@@ -844,14 +844,15 @@ All filters are optional. Defaults: processed and unprocessed regular payrolls, 
       `
 Reads are company-scoped: the command resolves the company and reads
 /v1/companies/{company}/payrolls/{uuid} (the bare /v1/payrolls/{uuid} path is not available).
-employee_compensations and totals only appear once the payroll has been calculated; an
-uncalculated draft returns neither, even with --include (and even after 'payroll prepare', which
-populates inputs but does not calculate). This is why employee_compensations is not an --include value.
-totals and taxes are returned only when you request them with --include.
+employee_compensations and totals come back by default once the payroll has been calculated or
+processed - no --include needed. An uncalculated draft returns neither, even with --include (and even
+after 'payroll prepare', which populates inputs but does not calculate). This is why
+employee_compensations is not an --include value. --include totals is accepted but not needed.
+Use --include for the opt-in extras, such as taxes or deductions.
 
 Examples:
-  $ gusto payroll show 1a2b3c4d-0000-1111-2222-333344445555 --include totals
-  $ gusto payroll show 1a2b3c4d-0000-1111-2222-333344445555 --include totals,taxes
+  $ gusto payroll show 1a2b3c4d-0000-1111-2222-333344445555
+  $ gusto payroll show 1a2b3c4d-0000-1111-2222-333344445555 --include taxes
 `,
     )
     .action((payrollUuid: string | undefined, opts: PayrollShowOpts) =>
@@ -925,7 +926,7 @@ Examples:
 The draft-payroll lifecycle has three steps:
   1. prepare   - populate employee_compensations (hours/earnings). Dollar 'totals' stay null here.
   2. calculate - compute the dollar totals (gross/net/taxes). See 'gusto payroll calculate'.
-  3. show      - read the totals, e.g. 'gusto payroll show <payroll_uuid> --include totals'.
+  3. show      - read the totals, e.g. 'gusto payroll show <payroll_uuid>'.
 
 A draft payroll starts as an empty shell (0 employee_compensations). Preparing it populates them
 so the payroll's hours/compensations can be read back and verified - e.g. to confirm the hours a
@@ -963,7 +964,7 @@ in hours/earnings; 'calculate' computes the dollar totals (gross/net/taxes). Cal
 asynchronously on the server, but by default this command polls until the totals land (or --timeout
 elapses) and returns the payroll with its computed totals - no manual polling needed. Use --no-wait
 to fire it and return immediately; then read the totals back yourself, e.g.
-'gusto payroll show <payroll_uuid> --include totals'.
+'gusto payroll show <payroll_uuid>'.
 
 Examples:
   $ gusto payroll calculate 1a2b3c4d-0000-1111-2222-333344445555 --confirm
@@ -1073,7 +1074,7 @@ export function payrollPrepareHandler(payrollUuid: string | undefined, opts: Pay
  * learns the calc kicked off (it's async) and how to read the resulting totals back. */
 const CALCULATE_NOTE =
   "calculation runs asynchronously, so totals are not ready the instant this returns. " +
-  "Read them back once ready, e.g. 'gusto payroll show <payroll_uuid> --include totals'.";
+  "Read them back once ready, e.g. 'gusto payroll show <payroll_uuid>'.";
 
 export interface ExecutePayrollCalculateOpts {
   /** false => fire the calculation and return immediately instead of polling for the totals. */
@@ -1189,7 +1190,7 @@ export async function executePayrollCalculate(
         exitCode: ExitCode.Timeout,
         error: {
           code: "calculate_timeout",
-          message: `payroll ${payrollUuid} did not finish calculating before the timeout; read the totals back with 'gusto payroll show ${payrollUuid} --include totals'`,
+          message: `payroll ${payrollUuid} did not finish calculating before the timeout; read the totals back with 'gusto payroll show ${payrollUuid}'`,
           details: {
             payroll_uuid: payrollUuid,
             attempts: err.attempts,
