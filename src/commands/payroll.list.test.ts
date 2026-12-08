@@ -28,7 +28,9 @@ describe("renderPayrollList", () => {
   });
 
   test("labels external payrolls as external", () => {
-    expect(renderPayrollList([{ ...processed, external: true }])).toContain("  external  ");
+    expect(renderPayrollList([{ ...processed, external: true, off_cycle: true }]).split("\n")[1]).toBe(
+      "pr-1  2026-01-16  2026-01-01 to 2026-01-15  external  processed",
+    );
   });
 
   test("adds a Gross column only when totals are included", () => {
