@@ -835,7 +835,7 @@ All filters are optional. Defaults: processed and unprocessed regular payrolls, 
     .command("show [payroll_uuid]")
     // Agents reach for `get` first and hit "unknown command" and stop - alias it to show.
     .alias("get")
-    .description("Show one payroll (company-scoped); totals come back once calculated, taxes are opt-in via --include")
+    .description("Show one payroll (company-scoped); totals come back once calculated; taxes are opt-in via --include")
     .option("--include <attrs>", `Include extra attributes: ${SHOW_INCLUDE_OPTIONS.join(", ")} - comma-separate`)
     .option("--company-uuid <uuid>", "Company UUID (overrides GUSTO_COMPANY_UUID)")
     .option(...TOKEN_STDIN_OPT)
@@ -845,10 +845,11 @@ All filters are optional. Defaults: processed and unprocessed regular payrolls, 
 Reads are company-scoped: the command resolves the company and reads
 /v1/companies/{company}/payrolls/{uuid} (the bare /v1/payrolls/{uuid} path is not available).
 employee_compensations and totals come back by default once the payroll has been calculated or
-processed - no --include needed, which is why employee_compensations is not an --include value and
---include totals is accepted but not needed. An uncalculated draft returns neither, even with
---include (and even after 'payroll prepare', which populates inputs but does not calculate).
-Use --include for the opt-in extras, such as taxes or deductions.
+processed; no --include is needed. That is why employee_compensations is not an --include value.
+The CLI still accepts --include totals, but it adds nothing here. An uncalculated draft returns
+neither, even with --include (and even after 'payroll prepare', which populates inputs but does not
+calculate). Use --include for the opt-in extras, such as taxes or deductions; taxes, like totals,
+only appear once the payroll is calculated or processed.
 
 Examples:
   $ gusto payroll show 1a2b3c4d-0000-1111-2222-333344445555

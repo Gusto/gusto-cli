@@ -66,6 +66,7 @@ describe("payroll show --help", () => {
     const program = new Command();
     registerPayrollCommand(program);
     const show = program.commands.find((c) => c.name() === "payroll")?.commands.find((c) => c.name() === "show");
+    expect(show).toBeDefined();
     let out = "";
     show?.configureOutput({ writeOut: (str) => (out += str) });
     show?.outputHelp();
@@ -74,8 +75,9 @@ describe("payroll show --help", () => {
 
   test("says totals come back by default once calculated, not only via --include", () => {
     const help = showHelp();
+    expect(help).toContain("totals come back once calculated");
     expect(help).toContain("totals come back by default once the payroll has been calculated");
-    expect(help).toContain("An uncalculated draft returns neither");
+    expect(help).toContain("An uncalculated draft returns");
     expect(help).not.toContain("returned only when you request them with --include");
     expect(help).not.toContain("totals and taxes are opt-in");
   });
@@ -985,7 +987,7 @@ describe("executePayrollCalculate", () => {
     expect(result.ok).toBe(true);
     if (!result.ok) throw new Error("expected success");
     expect(result.data).toMatchObject({ status: "calculating", payroll_uuid: PAYROLL });
-    expect(typeof (result.data as { note: string }).note).toBe("string");
+    expect((result.data as { note: string }).note).toContain("'gusto payroll show <payroll_uuid>'.");
   });
 
   test("a processing_failed status stops the poll and yields calculate_failed with the errors", async () => {
