@@ -1074,6 +1074,7 @@ describe("executePayrollCalculate", () => {
     expect(result.ok).toBe(false);
     if (result.ok) throw new Error("expected failure");
     expect(result.error.code).toBe("calculate_timeout");
+    expect(result.error.message).toContain(`'gusto payroll show ${PAYROLL}'`);
     expect(result.exitCode).toBe(ExitCode.Timeout);
     const details = result.error.details as { attempts: number; last?: unknown };
     expect(details.attempts).toBe(0);
