@@ -537,6 +537,21 @@ describe("listMcpTools", () => {
     }
   });
 
+  test("method-not-found on tools/list doesn't blame a tool or a scope", async () => {
+    const { restore } = stubGlobalFetch([{ status: 200, body: errorEnvelope(-32601, "Method not found") }]);
+    try {
+      const result = await listMcpTools(sandbox, stdinAuth());
+      expect(result.ok).toBe(false);
+      if (result.ok) throw new Error("unreachable");
+      expect(result.exitCode).toBe(ExitCode.ApiServer);
+      expect(result.error.code).toBe("mcp_method_not_found");
+      expect(result.error.message).toContain("doesn't support 'tools/list'");
+      expect(result.error.message).not.toContain("OAuth scope");
+    } finally {
+      restore();
+    }
+  });
+
   test("a response without a tools array is an invalid response", async () => {
     const { restore } = stubGlobalFetch([{ status: 200, body: { jsonrpc: "2.0", id: 1, result: {} } }]);
     try {

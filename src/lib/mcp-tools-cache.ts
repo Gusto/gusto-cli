@@ -69,7 +69,8 @@ export function buildToolsCache(tools: McpToolDef[], now: Date = new Date()): Mc
 }
 
 export function isToolsCacheStale(cache: McpToolsCache, now: Date = new Date()): boolean {
-  return now.getTime() - Date.parse(cache.fetched_at) > CACHE_MAX_AGE_MS;
+  const age = now.getTime() - Date.parse(cache.fetched_at);
+  return age < 0 || age > CACHE_MAX_AGE_MS;
 }
 
 /** Undefined when the cache is absent, unreadable, undated, or written by another CLI version. */

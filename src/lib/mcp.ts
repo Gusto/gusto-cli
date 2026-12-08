@@ -75,7 +75,7 @@ async function sendRpc(
   const body = { jsonrpc: "2.0" as const, id: crypto.randomUUID(), method, params };
   try {
     const response = await client.post<unknown>("/", body);
-    return interpretJsonRpc(response.body, label, auth);
+    return interpretJsonRpc(response.body, method, label, auth);
   } catch (err) {
     return toResult(err);
   }
@@ -120,8 +120,8 @@ export async function listMcpTools(globals: GlobalFlags, opts: CallMcpToolOpts):
   };
 }
 
-function interpretJsonRpc(body: unknown, toolName: string, auth: ResolvedAuthContext): CommandResult {
-  if (isJsonRpcError(body)) return mapRpcError(body, toolName, auth);
+function interpretJsonRpc(body: unknown, method: string, toolName: string, auth: ResolvedAuthContext): CommandResult {
+  if (isJsonRpcError(body)) return mapRpcError(body, method, toolName, auth);
   if (isJsonRpcSuccess(body)) return unwrapResult(body);
   return {
     ok: false,
@@ -177,13 +177,28 @@ function unwrapResult(rpc: JsonRpcSuccess): CommandResult {
  * credential and a credential is per environment, so those two need both fields to identify the
  * failing token and prescribe a recovery that can replace it. Being JSON-RPC rather than HTTP, they
  * never pass through an `ApiError`, so the context the client stamps can't reach them. */
-function mapRpcError(rpc: JsonRpcError, toolName: string, auth: ResolvedAuthContext): CommandResult<never> {
+function mapRpcError(
+  rpc: JsonRpcError,
+  method: string,
+  toolName: string,
+  auth: ResolvedAuthContext,
+): CommandResult<never> {
   const { code, message, data } = rpc.error;
   const { environment } = auth;
   // `||` (not `??`) so an empty-string `details` falls back to `message` instead of swallowing it.
   const display = (data?.details || message) ?? "";
   switch (code) {
     case RPC_TOOL_NOT_FOUND:
+      if (method !== "tools/call") {
+        return {
+          ok: false,
+          exitCode: ExitCode.ApiServer,
+          error: {
+            code: "mcp_method_not_found",
+            message: `The MCP server doesn't support '${method}'.${display ? ` Details: ${display}` : ""}`,
+          },
+        };
+      }
       // tool_not_found doubles as the under-scoped response (security: don't reveal tool existence).
       return {
         ok: false,

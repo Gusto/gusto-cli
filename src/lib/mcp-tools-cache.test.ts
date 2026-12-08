@@ -106,6 +106,11 @@ describe("mcp tools cache", () => {
     expect(isToolsCacheStale(cache, new Date("2026-01-02T01:00:00Z"))).toBe(true);
   });
 
+  test("a cache dated in the future is stale", () => {
+    const cache = buildToolsCache([], new Date("2026-01-02T00:00:00Z"));
+    expect(isToolsCacheStale(cache, new Date("2026-01-01T23:00:00Z"))).toBe(true);
+  });
+
   test("writes the file owner-only", async () => {
     await writeToolsCache("sandbox", tools, paths);
     const mode = (await stat(mcpToolsCachePath("sandbox", paths))).mode & 0o777;
