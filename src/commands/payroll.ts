@@ -217,6 +217,8 @@ interface PayrollTotals {
 }
 interface PayrollShowComp {
   employee_uuid?: string;
+  first_name?: string;
+  last_name?: string;
   gross_pay?: string;
   net_pay?: string;
 }
@@ -250,6 +252,15 @@ function cell(value: unknown): string | null {
   return value === null || value === undefined ? null : String(value);
 }
 
+function employeeName(c: PayrollShowComp): string | null {
+  const name = [c.first_name, c.last_name]
+    .filter((part): part is string => typeof part === "string")
+    .map((part) => part.trim())
+    .filter((part) => part !== "")
+    .join(" ");
+  return name === "" ? null : name;
+}
+
 /** Render `payroll show` as human key-value blocks plus a compensation table. The API body is
  * typed but not runtime-validated, so each section guards its own shape: a missing totals block is
  * dropped, non-object compensation entries are filtered out, scalar values are coerced via `cell`,
@@ -281,8 +292,13 @@ export function renderPayrollShow(data: unknown): string {
     ? p.employee_compensations.filter((c): c is PayrollShowComp => isRecord(c))
     : [];
   const compTable = table(
-    ["Employee", "Gross", "Net"],
-    comps.map((c) => [cell(c.employee_uuid), cell(c.gross_pay), cell(c.net_pay)]),
+    ["Employee", "UUID", "Gross", "Net"],
+    comps.map((c) => [
+      employeeName(c) ?? cell(c.employee_uuid),
+      cell(c.employee_uuid),
+      cell(c.gross_pay),
+      cell(c.net_pay),
+    ]),
   );
   const compSection = compTable
     ? `Employee compensations\n${compTable}`
