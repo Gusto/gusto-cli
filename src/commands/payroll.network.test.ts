@@ -767,6 +767,16 @@ describe("renderPayrollBlockers", () => {
     expect(out).toContain("null");
   });
 
+  test("shows a structured message or an unrecognized entry as JSON instead of a blank row", () => {
+    const out = renderPayrollBlockers([
+      { key: "structured", message: { text: "nested" } },
+      { error_key: "other_shape" },
+    ]);
+    expect(out).toContain('{"text":"nested"}');
+    expect(out).toContain('{"error_key":"other_shape"}');
+    expect(out).not.toContain("[object Object]");
+  });
+
   test("falls back to JSON when the body isn't an array", () => {
     expect(renderPayrollBlockers({ unexpected: true })).toBe(JSON.stringify({ unexpected: true }, null, 2));
   });
