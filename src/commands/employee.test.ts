@@ -5,6 +5,7 @@ import {
   buildEmployeeList,
   type EmployeeListSummary,
   parseStatus,
+  renderEmployeeList,
 } from "./employee.ts";
 
 describe("buildComplianceNudge", () => {
@@ -169,5 +170,44 @@ describe("buildEmployeeList", () => {
     const { summary, employees } = buildEmployeeList(FIXTURE, "all", false);
     expect(summary).toBeUndefined();
     expect(employees).toHaveLength(85);
+  });
+});
+
+describe("renderEmployeeList", () => {
+  const employees = [
+    {
+      uuid: "e-1",
+      first_name: "Alexander",
+      preferred_first_name: "Alex",
+      last_name: "Hamilton",
+      onboarding_status: "onboarding_completed",
+      department: "Engineering",
+      jobs: [
+        { title: "Contractor liaison", primary: false },
+        { title: "Engineer", primary: true },
+      ],
+    },
+    { uuid: "e-2", first_name: "Grace", last_name: "Hopper", terminated: true },
+  ];
+
+  test("prints the roster summary above a compact table", () => {
+    const out = renderEmployeeList(buildEmployeeList(employees, "all", true));
+    expect(out.split("\n")).toEqual([
+      "2 employees: 1 active, 0 onboarding, 1 terminated (showing all)",
+      "",
+      "Name           UUID  Status      Job title  Department",
+      "Alex Hamilton  e-1   active      Engineer   Engineering",
+      "Grace Hopper   e-2   terminated",
+    ]);
+  });
+
+  test("omits the summary when the walk didn't cover the whole roster", () => {
+    const out = renderEmployeeList(buildEmployeeList(employees, "all", false));
+    expect(out.startsWith("Name")).toBe(true);
+  });
+
+  test("says so when nothing matches the status filter", () => {
+    const out = renderEmployeeList(buildEmployeeList(employees, "onboarding", true));
+    expect(out.endsWith("No matching employees.")).toBe(true);
   });
 });

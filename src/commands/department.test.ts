@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { departmentListHandler, departmentShowHandler } from "./department.ts";
+import { departmentListHandler, departmentShowHandler, renderDepartmentList } from "./department.ts";
 import {
   TEST_AUTH as auth,
   TEST_CONTEXT as ctx,
@@ -31,6 +31,30 @@ describe("departmentListHandler", () => {
     const result = await departmentListHandler({ ...auth })(ctx);
     if (!result.ok) throw new Error("expected ok");
     expect(result.data).toEqual([]);
+  });
+});
+
+describe("renderDepartmentList", () => {
+  test("shows title, uuid and member counts", () => {
+    const out = renderDepartmentList([
+      { uuid: "dept-1", title: "Engineering", employees: [{ uuid: "e-1" }, { uuid: "e-2" }], contractors: [] },
+    ]);
+    expect(out.split("\n")).toEqual([
+      "Department   UUID    Employees  Contractors",
+      "Engineering  dept-1  2          0",
+    ]);
+  });
+
+  test("says so when there are no departments", () => {
+    expect(renderDepartmentList([])).toBe("No departments.");
+  });
+
+  test("the list handler attaches it as the human renderer", async () => {
+    const stub = stubGlobalFetch(() => ({ status: 200, body: [{ uuid: "dept-1", title: "Engineering" }] }));
+    restore = stub.restore;
+    const result = await departmentListHandler({ ...auth })(ctx);
+    if (!result.ok) throw new Error("expected ok");
+    expect(result.human?.()).toContain("Engineering  dept-1");
   });
 });
 

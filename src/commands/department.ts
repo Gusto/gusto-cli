@@ -2,6 +2,7 @@ import type { Command } from "commander";
 import { fetchCompanyResource, fetchResource } from "../lib/api-context.ts";
 import { TOKEN_STDIN_OPT } from "../lib/cli-options.ts";
 import { readGlobalFlags } from "../lib/global-flags.ts";
+import { listTable } from "../lib/human.ts";
 import { type CommandHandler, runReadCommand } from "../lib/runner.ts";
 
 interface DepartmentListOpts {
@@ -40,13 +41,27 @@ export function registerDepartmentCommand(parent: Command): void {
     );
 }
 
+const countOf = (value: unknown): number | null => (Array.isArray(value) ? value.length : null);
+
+export function renderDepartmentList(data: unknown): string {
+  return listTable(
+    data,
+    ["Department", "UUID", "Employees", "Contractors"],
+    (d) => [d.title, d.uuid, countOf(d.employees), countOf(d.contractors)],
+    "No departments.",
+  );
+}
+
 export function departmentListHandler(opts: DepartmentListOpts): CommandHandler {
-  return async ({ globals }) =>
-    fetchCompanyResource(
+  return async ({ globals }) => {
+    const result = await fetchCompanyResource(
       globals,
       { tokenStdin: opts.tokenStdin, companyUuid: opts.companyUuid },
       (ctx) => `/v1/companies/${ctx.companyUuid}/departments`,
     );
+    if (!result.ok) return result;
+    return { ...result, human: () => renderDepartmentList(result.data) };
+  };
 }
 
 export function departmentShowHandler(departmentUuid: string, opts: DepartmentShowOpts): CommandHandler {
