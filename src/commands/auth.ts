@@ -7,6 +7,7 @@ import { defaultEnv, getAccessToken } from "../lib/env.ts";
 import { ExitCode } from "../lib/exit-codes.ts";
 import { type Environment, type GlobalFlags, readGlobalFlags } from "../lib/global-flags.ts";
 import { toResult } from "../lib/handle-api-error.ts";
+import { clearToolsCache } from "../lib/mcp-tools-cache.ts";
 import { oauthHttp } from "../lib/oauth/context.ts";
 import { type SignInUrlEvent, type TokenInfo, companyUuidFromTokenInfo, login } from "../lib/oauth/login.ts";
 import { findMissingScopes, findMoneyMovementScopes } from "../lib/oauth/required-scopes.ts";
@@ -254,6 +255,7 @@ type LoginFn = (env: Environment, deps: Parameters<typeof login>[1]) => Promise<
 export interface AuthLoginDeps {
   login?: LoginFn;
   installSkills?: typeof maybeInstallSkillsAfterLogin;
+  paths?: ConfigPaths;
 }
 
 export function authLoginHandler(
@@ -317,6 +319,8 @@ export function authLoginHandler(
     } catch (err) {
       return toResult(err);
     }
+    // A new sign-in can be a different user or company, so the previous login's tool list goes.
+    await clearToolsCache(defaultEnv(globals.env), deps.paths).catch(() => {});
     // The grant comes from the OAuth app registration, so a fresh token holding one of these means the
     // registration drifted, and signing in again would get it right back.
     const moneyMovement = findMoneyMovementScopes(parseScopes(data.scope));
@@ -347,12 +351,14 @@ export function authLoginHandler(
   };
 }
 
-export function authLogoutHandler(deps: { store?: TokenStore } = {}): CommandHandler {
+export function authLogoutHandler(deps: { store?: TokenStore; paths?: ConfigPaths } = {}): CommandHandler {
   return async ({ globals, sinks }) => {
     try {
       const store = deps.store ?? resolveStore();
       const env = defaultEnv(globals.env);
       const data = await performLogout(store, env);
+      // Best-effort: a stuck cache file must not fail a logout that already worked.
+      await clearToolsCache(env, deps.paths).catch(() => {});
       // The default flip means `gusto auth logout` (no --env) targets production. A
       // session under the other env stays on disk and the user may think they're fully
       // logged out - point them at it. Fires even when this env was cleared, so a

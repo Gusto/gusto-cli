@@ -12,6 +12,7 @@ import { registerEmployeeCommand } from "./commands/employee.ts";
 import { registerFeedbackCommand } from "./commands/feedback.ts";
 import { registerJobCommand } from "./commands/job.ts";
 import { registerLedgerCommand } from "./commands/ledger.ts";
+import { registerMcpCommand } from "./commands/mcp.ts";
 import { registerPayScheduleCommand } from "./commands/pay-schedule.ts";
 import { registerPayrollCommand } from "./commands/payroll.ts";
 import { registerReportCommand } from "./commands/report.ts";
@@ -30,6 +31,7 @@ import { ExitCode, type ExitCodeValue } from "./lib/exit-codes.ts";
 import { feedbackNudgeWithDefaults } from "./lib/feedback-nudge.ts";
 import type { Environment, GlobalFlags } from "./lib/global-flags.ts";
 import { type StreamSinks, defaultSinks, emit, outputOptionsFrom, resolveOutputMode } from "./lib/output.ts";
+import { flushBeforeExit } from "./lib/runner.ts";
 import { SKIP_AUTO_UPDATE_ENV } from "./lib/upgrade.ts";
 import { VERSION } from "./lib/version.ts";
 
@@ -98,6 +100,7 @@ function buildProgram(configuredEnvironment?: Environment): Command {
   registerConfigCommand(program);
   registerUpgradeCommand(program);
   registerApiCommand(program);
+  registerMcpCommand(program);
   registerFeedbackCommand(program);
 
   // Cascade exitOverride to every command at every depth (some commands, e.g. `auth login`,
@@ -233,6 +236,7 @@ async function main(argv: string[]): Promise<void> {
           // never fail a command over its feedback nudge
         }
       }
+      await flushBeforeExit(code);
       process.exit(code);
     }
     const message = err instanceof Error ? err.message : String(err);

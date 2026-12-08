@@ -5,6 +5,7 @@ import path from "node:path";
 import { type ConfigPaths, readConfig, writeConfig } from "../lib/config.ts";
 import { ExitCode } from "../lib/exit-codes.ts";
 import type { Environment, GlobalFlags } from "../lib/global-flags.ts";
+import { readToolsCache, writeToolsCache } from "../lib/mcp-tools-cache.ts";
 import { memoryStore } from "../lib/oauth/test-support.ts";
 import type { TokenStore } from "../lib/oauth/token-store.ts";
 import { REQUIRED_SCOPES } from "../lib/oauth/required-scopes.ts";
@@ -438,6 +439,45 @@ describe("authLoginHandler - --target / GUSTO_SKILLS_TARGET override", () => {
     expect(cap.get()?.force).toBe(true);
   });
 
+  test("a successful login clears that environment's cached MCP tool list", async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "gusto-login-cache-"));
+    const paths = { dir, file: path.join(dir, "config.toml") };
+    try {
+      await writeToolsCache("sandbox", [{ name: "get_company" }], paths);
+      await writeToolsCache("production", [{ name: "get_company" }], paths);
+      const { sinks } = captureSinks();
+      const result = await authLoginHandler(
+        {},
+        { login: fakeLogin, installSkills: async () => undefined, paths },
+      )({
+        ...ctx,
+        sinks,
+      });
+      expect(result.ok).toBe(true);
+      expect(await readToolsCache("sandbox", paths)).toBeUndefined();
+      expect(await readToolsCache("production", paths)).toBeDefined();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("a failed login keeps the cached MCP tool list", async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "gusto-login-cache-"));
+    const paths = { dir, file: path.join(dir, "config.toml") };
+    try {
+      await writeToolsCache("sandbox", [{ name: "get_company" }], paths);
+      const { sinks } = captureSinks();
+      const failingLogin = () => Promise.reject(new Error("denied"));
+      await authLoginHandler(
+        {},
+        { login: failingLogin, installSkills: async () => undefined, paths },
+      )({ ...ctx, sinks });
+      expect(await readToolsCache("sandbox", paths)).toBeDefined();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   describe("GUSTO_SKILLS_TARGET env var", () => {
     let saved: string | undefined;
     beforeEach(() => {
@@ -691,6 +731,22 @@ describe("authLogoutHandler - default env and stranded-session hint", () => {
     expect(result.ok && result.data).toEqual({ cleared: true });
     expect(store.data.production).toBeUndefined();
     expect(stderr.buffer).toBe("");
+  });
+
+  test("logout clears that environment's cached MCP tool list and leaves the other's", async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "gusto-logout-cache-"));
+    const paths = { dir, file: path.join(dir, "config.toml") };
+    try {
+      await writeToolsCache("production", [{ name: "get_company" }], paths);
+      await writeToolsCache("sandbox", [{ name: "get_company" }], paths);
+      const store = memoryStore({ production: { ...session } });
+      const { sinks } = captureSinks();
+      await authLogoutHandler({ store, paths })({ ...ctx, globals: { ...TEST_GLOBALS, env: undefined }, sinks });
+      expect(await readToolsCache("production", paths)).toBeUndefined();
+      expect(await readToolsCache("sandbox", paths)).toBeDefined();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   test("warns when a sandbox session is stranded after a default (production) logout", async () => {

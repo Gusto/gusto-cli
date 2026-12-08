@@ -10,6 +10,7 @@ import { defaultEnv, resolveMcpBaseUrl } from "./env.ts";
 import { ExitCode } from "./exit-codes.ts";
 import type { Environment, GlobalFlags } from "./global-flags.ts";
 import { toResult } from "./handle-api-error.ts";
+import { type McpToolDef, normalizeTools } from "./mcp-tools-cache.ts";
 import type { CommandResult } from "./runner.ts";
 
 export type CallMcpToolOpts = AuthOpts;
@@ -40,14 +41,19 @@ const RPC_NOT_FOUND = -32001;
 const RPC_BAD_REQUEST = -32002;
 const RPC_RATE_LIMIT = -32003;
 
-export async function callMcpTool(
+const MAX_TOOL_LIST_PAGES = 50;
+
+interface McpSession {
+  client: ReturnType<typeof buildApiClient>;
+  auth: ResolvedAuthContext;
+}
+
+async function openMcpSession(
   globals: GlobalFlags,
   opts: CallMcpToolOpts,
-  toolName: string,
-  args: Record<string, unknown>,
-): Promise<CommandResult> {
+): Promise<{ ok: true; session: McpSession } | { ok: false; result: CommandResult<never> }> {
   const resolved = await resolveAuthToken(globals, opts);
-  if (!resolved.ok) return resolved.result;
+  if (!resolved.ok) return { ok: false, result: resolved.result };
 
   const environment = defaultEnv(globals.env);
   const client = buildApiClient(globals, {
@@ -57,24 +63,65 @@ export async function callMcpTool(
     auth: { tokenSource: resolved.source, environment },
     onUnauthorized: reactiveRefreshHook(globals, opts, resolved.source, environment),
   });
+  return { ok: true, session: { client, auth: { tokenSource: resolved.source, environment } } };
+}
 
-  const body = {
-    jsonrpc: "2.0" as const,
-    id: crypto.randomUUID(),
-    method: "tools/call",
-    params: { name: toolName, arguments: args },
-  };
-
+async function sendRpc(
+  { client, auth }: McpSession,
+  method: string,
+  params: Record<string, unknown>,
+  label: string,
+): Promise<CommandResult> {
+  const body = { jsonrpc: "2.0" as const, id: crypto.randomUUID(), method, params };
   try {
     const response = await client.post<unknown>("/", body);
-    return interpretJsonRpc(response.body, toolName, { tokenSource: resolved.source, environment });
+    return interpretJsonRpc(response.body, method, label, auth);
   } catch (err) {
     return toResult(err);
   }
 }
 
-function interpretJsonRpc(body: unknown, toolName: string, auth: ResolvedAuthContext): CommandResult {
-  if (isJsonRpcError(body)) return mapRpcError(body, toolName, auth);
+export async function callMcpTool(
+  globals: GlobalFlags,
+  opts: CallMcpToolOpts,
+  toolName: string,
+  args: Record<string, unknown>,
+): Promise<CommandResult> {
+  const opened = await openMcpSession(globals, opts);
+  if (!opened.ok) return opened.result;
+  return sendRpc(opened.session, "tools/call", { name: toolName, arguments: args }, toolName);
+}
+
+export async function listMcpTools(globals: GlobalFlags, opts: CallMcpToolOpts): Promise<CommandResult<McpToolDef[]>> {
+  const opened = await openMcpSession(globals, opts);
+  if (!opened.ok) return opened.result;
+
+  const tools: McpToolDef[] = [];
+  let cursor: string | undefined;
+  for (let page = 0; page < MAX_TOOL_LIST_PAGES; page++) {
+    const result = await sendRpc(opened.session, "tools/list", cursor ? { cursor } : {}, "tools/list");
+    if (!result.ok) return result;
+    const data = result.data as { tools?: unknown; nextCursor?: unknown } | null;
+    if (typeof data !== "object" || data === null || !Array.isArray(data.tools)) {
+      return {
+        ok: false,
+        exitCode: ExitCode.ApiServer,
+        error: { code: "mcp_invalid_response", message: "tools/list response is missing a `tools` array" },
+      };
+    }
+    tools.push(...normalizeTools(data.tools));
+    if (typeof data.nextCursor !== "string" || data.nextCursor.length === 0) return { ok: true, data: tools };
+    cursor = data.nextCursor;
+  }
+  return {
+    ok: false,
+    exitCode: ExitCode.ApiServer,
+    error: { code: "mcp_invalid_response", message: "tools/list kept returning a cursor; stopped paging" },
+  };
+}
+
+function interpretJsonRpc(body: unknown, method: string, toolName: string, auth: ResolvedAuthContext): CommandResult {
+  if (isJsonRpcError(body)) return mapRpcError(body, method, toolName, auth);
   if (isJsonRpcSuccess(body)) return unwrapResult(body);
   return {
     ok: false,
@@ -103,18 +150,24 @@ function parseTextBlock(text: string): unknown {
   }
 }
 
-function unwrapResult(rpc: JsonRpcSuccess): CommandResult {
-  const { content } = rpc.result as { content?: unknown };
-  if (!Array.isArray(content) || content.length === 0) {
-    return { ok: true, data: rpc.result };
-  }
-  const textBlocks = content.filter(
+function textBlocksOf(content: unknown): { type: "text"; text: string }[] {
+  if (!Array.isArray(content)) return [];
+  return content.filter(
     (c): c is { type: "text"; text: string } =>
       typeof c === "object" &&
       c !== null &&
       (c as { type?: unknown }).type === "text" &&
       typeof (c as { text?: unknown }).text === "string",
   );
+}
+
+function unwrapResult(rpc: JsonRpcSuccess): CommandResult {
+  const { content, isError } = rpc.result as { content?: unknown; isError?: unknown };
+  const textBlocks = textBlocksOf(content);
+  if (isError === true) {
+    const message = textBlocks.map((b) => b.text).join("\n") || "The tool returned an error";
+    return { ok: false, exitCode: ExitCode.ApiClient, error: { code: "mcp_tool_error", message } };
+  }
   if (textBlocks.length === 0) return { ok: true, data: rpc.result };
   if (textBlocks.length === 1) return { ok: true, data: parseTextBlock(textBlocks[0]!.text) };
   return { ok: true, data: textBlocks.map((b) => parseTextBlock(b.text)) };
@@ -124,13 +177,28 @@ function unwrapResult(rpc: JsonRpcSuccess): CommandResult {
  * credential and a credential is per environment, so those two need both fields to identify the
  * failing token and prescribe a recovery that can replace it. Being JSON-RPC rather than HTTP, they
  * never pass through an `ApiError`, so the context the client stamps can't reach them. */
-function mapRpcError(rpc: JsonRpcError, toolName: string, auth: ResolvedAuthContext): CommandResult<never> {
+function mapRpcError(
+  rpc: JsonRpcError,
+  method: string,
+  toolName: string,
+  auth: ResolvedAuthContext,
+): CommandResult<never> {
   const { code, message, data } = rpc.error;
   const { environment } = auth;
   // `||` (not `??`) so an empty-string `details` falls back to `message` instead of swallowing it.
   const display = (data?.details || message) ?? "";
   switch (code) {
     case RPC_TOOL_NOT_FOUND:
+      if (method !== "tools/call") {
+        return {
+          ok: false,
+          exitCode: ExitCode.ApiServer,
+          error: {
+            code: "mcp_method_not_found",
+            message: `The MCP server doesn't support '${method}'.${display ? ` Details: ${display}` : ""}`,
+          },
+        };
+      }
       // tool_not_found doubles as the under-scoped response (security: don't reveal tool existence).
       return {
         ok: false,

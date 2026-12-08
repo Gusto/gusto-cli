@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { ExitCode, type ExitCodeValue } from "./exit-codes.ts";
 import type { GlobalFlags } from "./global-flags.ts";
-import { callMcpTool } from "./mcp.ts";
+import { callMcpTool, listMcpTools } from "./mcp.ts";
 import { memoryStore, mockHttp } from "./oauth/test-support.ts";
 import { stubGlobalFetch, successEnvelope } from "./test-support.ts";
 
@@ -482,5 +482,167 @@ describe("callMcpTool — --verbose", () => {
     const observerLines = written.filter((s) => s.startsWith("> POST"));
     expect(observerLines).toHaveLength(1);
     expect(observerLines[0]).toMatch(/^> POST \/ 200 \(\d+ms\) request_id=req-mcp\n$/);
+  });
+});
+
+const toolsListEnvelope = (tools: unknown[], nextCursor?: string) => ({
+  jsonrpc: "2.0",
+  id: 1,
+  result: { tools, ...(nextCursor ? { nextCursor } : {}) },
+});
+
+describe("listMcpTools", () => {
+  test("sends tools/list and returns the tools", async () => {
+    const { calls, restore } = stubGlobalFetch([
+      { status: 200, body: toolsListEnvelope([{ name: "list_employees", annotations: { readOnlyHint: true } }]) },
+    ]);
+    try {
+      const result = await listMcpTools(sandbox, stdinAuth());
+      expect(result.ok).toBe(true);
+      if (!result.ok) throw new Error("unreachable");
+      expect(result.data.map((t) => t.name)).toEqual(["list_employees"]);
+      expect((calls[0]?.body as { method: string }).method).toBe("tools/list");
+      expect(calls[0]?.url).toContain("https://mcp.api.gusto-demo.com/");
+    } finally {
+      restore();
+    }
+  });
+
+  test("follows nextCursor until the list is complete", async () => {
+    const { calls, restore } = stubGlobalFetch([
+      { status: 200, body: toolsListEnvelope([{ name: "a" }], "page-2") },
+      { status: 200, body: toolsListEnvelope([{ name: "b" }]) },
+    ]);
+    try {
+      const result = await listMcpTools(sandbox, stdinAuth());
+      if (!result.ok) throw new Error("unreachable");
+      expect(result.data.map((t) => t.name)).toEqual(["a", "b"]);
+      expect(calls).toHaveLength(2);
+      expect((calls[1]?.body as { params: { cursor: string } }).params.cursor).toBe("page-2");
+    } finally {
+      restore();
+    }
+  });
+
+  test("stops instead of looping forever on a server that always returns a cursor", async () => {
+    const { calls, restore } = stubGlobalFetch([{ status: 200, body: toolsListEnvelope([{ name: "a" }], "again") }]);
+    try {
+      const result = await listMcpTools(sandbox, stdinAuth());
+      expect(result.ok).toBe(false);
+      if (result.ok) throw new Error("unreachable");
+      expect(result.error.code).toBe("mcp_invalid_response");
+      expect(calls.length).toBeLessThanOrEqual(50);
+    } finally {
+      restore();
+    }
+  });
+
+  test("method-not-found on tools/list doesn't blame a tool or a scope", async () => {
+    const { restore } = stubGlobalFetch([{ status: 200, body: errorEnvelope(-32601, "Method not found") }]);
+    try {
+      const result = await listMcpTools(sandbox, stdinAuth());
+      expect(result.ok).toBe(false);
+      if (result.ok) throw new Error("unreachable");
+      expect(result.exitCode).toBe(ExitCode.ApiServer);
+      expect(result.error.code).toBe("mcp_method_not_found");
+      expect(result.error.message).toContain("doesn't support 'tools/list'");
+      expect(result.error.message).not.toContain("OAuth scope");
+    } finally {
+      restore();
+    }
+  });
+
+  test("a response without a tools array is an invalid response", async () => {
+    const { restore } = stubGlobalFetch([{ status: 200, body: { jsonrpc: "2.0", id: 1, result: {} } }]);
+    try {
+      const result = await listMcpTools(sandbox, stdinAuth());
+      expect(result.ok).toBe(false);
+      if (result.ok) throw new Error("unreachable");
+      expect(result.error.code).toBe("mcp_invalid_response");
+    } finally {
+      restore();
+    }
+  });
+
+  test("drops malformed tool entries", async () => {
+    const { restore } = stubGlobalFetch([
+      { status: 200, body: toolsListEnvelope([{ name: "ok" }, { description: "no name" }, "nope", null]) },
+    ]);
+    try {
+      const result = await listMcpTools(sandbox, stdinAuth());
+      if (!result.ok) throw new Error("unreachable");
+      expect(result.data.map((t) => t.name)).toEqual(["ok"]);
+    } finally {
+      restore();
+    }
+  });
+
+  test("a rejected credential maps to the same auth error as a tool call", async () => {
+    const { restore } = stubGlobalFetch([{ status: 200, body: errorEnvelope(-32000, "Unauthorized") }]);
+    try {
+      const result = await listMcpTools(sandbox, stdinAuth());
+      expect(result.ok).toBe(false);
+      if (result.ok) throw new Error("unreachable");
+      expect(result.exitCode).toBe(ExitCode.Auth);
+      expect(result.error.code).toBe("mcp_unauthorized");
+    } finally {
+      restore();
+    }
+  });
+
+  test("no token returns no_access_token", async () => {
+    const result = await listMcpTools(sandbox, noSession());
+    expect(result.ok).toBe(false);
+    if (result.ok) throw new Error("unreachable");
+    expect(result.error.code).toBe("no_access_token");
+  });
+});
+
+describe("callMcpTool - tool-level errors", () => {
+  const toolError = (text: string) => ({
+    jsonrpc: "2.0",
+    id: 1,
+    result: { isError: true, content: [{ type: "text", text }] },
+  });
+
+  test("a result flagged isError is a failure, not ok:true", async () => {
+    const { restore } = stubGlobalFetch([{ status: 200, body: toolError("The tool is unavailable to this login.") }]);
+    try {
+      const result = await callMcpTool(sandbox, stdinAuth(), "pay_contractors", {});
+      expect(result.ok).toBe(false);
+      if (result.ok) throw new Error("unreachable");
+      expect(result.exitCode).toBe(ExitCode.ApiClient);
+      expect(result.error.code).toBe("mcp_tool_error");
+      expect(result.error.message).toContain("unavailable to this login");
+    } finally {
+      restore();
+    }
+  });
+
+  test("isError with no content still fails, with a generic message", async () => {
+    const { restore } = stubGlobalFetch([{ status: 200, body: { jsonrpc: "2.0", id: 1, result: { isError: true } } }]);
+    try {
+      const result = await callMcpTool(sandbox, stdinAuth(), "get_company", {});
+      expect(result.ok).toBe(false);
+      if (result.ok) throw new Error("unreachable");
+      expect(result.error.code).toBe("mcp_tool_error");
+    } finally {
+      restore();
+    }
+  });
+
+  test("isError false is still a success", async () => {
+    const { restore } = stubGlobalFetch([
+      {
+        status: 200,
+        body: { jsonrpc: "2.0", id: 1, result: { isError: false, content: [{ type: "text", text: '{"a":1}' }] } },
+      },
+    ]);
+    try {
+      const result = await callMcpTool(sandbox, stdinAuth(), "get_company", {});
+      expect(result.ok).toBe(true);
+    } finally {
+      restore();
+    }
   });
 });

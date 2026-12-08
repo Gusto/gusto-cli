@@ -3,6 +3,7 @@ import { ExitCode } from "./exit-codes.ts";
 import type { GlobalFlags } from "./global-flags.ts";
 import {
   type CommandHandler,
+  flushStdout,
   invalidUuid,
   missingArgs,
   notImplementedHandler,
@@ -390,4 +391,63 @@ test("next cursor survives a --fields projection", async () => {
   expect(envelope.next).toBe("NEXT_CURSOR");
   expect(envelope.data).toEqual({ uuid: "u1" });
   expect(envelope.data.email).toBeUndefined();
+});
+
+describe("flushing stdout before exit", () => {
+  test("the runner flushes before it exits", async () => {
+    const order: string[] = [];
+    const { sinks } = captureSinks();
+    const exit = ((code: number) => {
+      order.push(`exit:${code}`);
+      throw new Error(`__exit:${code}`);
+    }) as (code: number) => never;
+    const flush = async (code: number) => {
+      order.push(`flush:${code}`);
+    };
+    try {
+      await runCommand("test", flags, async () => ({ ok: true, data: {} }), { exit, sinks, flush });
+    } catch (err) {
+      if (!(err instanceof Error) || !err.message.startsWith("__exit:")) throw err;
+    }
+    expect(order).toEqual(["flush:0", "exit:0"]);
+  });
+
+  test("flushStdout ends a piped stream and waits for its callback", async () => {
+    let ended = false;
+    const stream = {
+      isTTY: false,
+      end: (cb: () => void) => {
+        setTimeout(() => {
+          ended = true;
+          cb();
+        }, 5);
+      },
+    };
+    await flushStdout(stream, 1000);
+    expect(ended).toBe(true);
+  });
+
+  test("flushStdout leaves a TTY alone", async () => {
+    let endCalls = 0;
+    await flushStdout({ isTTY: true, end: () => void endCalls++ }, 1000);
+    expect(endCalls).toBe(0);
+  });
+
+  test("flushStdout gives up after the timeout instead of hanging", async () => {
+    const started = Date.now();
+    await flushStdout({ isTTY: false, end: () => {} }, 20);
+    expect(Date.now() - started).toBeLessThan(1000);
+  });
+
+  test("flushStdout survives a stream whose end throws", async () => {
+    await flushStdout(
+      {
+        isTTY: false,
+        end: () => {
+          throw new Error("write after end");
+        },
+      },
+      20,
+    );
+  });
 });
