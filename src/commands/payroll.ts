@@ -845,9 +845,9 @@ All filters are optional. Defaults: processed and unprocessed regular payrolls, 
 Reads are company-scoped: the command resolves the company and reads
 /v1/companies/{company}/payrolls/{uuid} (the bare /v1/payrolls/{uuid} path is not available).
 employee_compensations and totals come back by default once the payroll has been calculated or
-processed - no --include needed. An uncalculated draft returns neither, even with --include (and even
-after 'payroll prepare', which populates inputs but does not calculate). This is why
-employee_compensations is not an --include value. --include totals is accepted but not needed.
+processed - no --include needed, which is why employee_compensations is not an --include value and
+--include totals is accepted but not needed. An uncalculated draft returns neither, even with
+--include (and even after 'payroll prepare', which populates inputs but does not calculate).
 Use --include for the opt-in extras, such as taxes or deductions.
 
 Examples:
