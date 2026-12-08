@@ -336,6 +336,7 @@ describe("renderPayScheduleList", () => {
 
   test("falls back to name when custom_name is blank", () => {
     expect(renderPayScheduleList([{ uuid: "ps-1", name: "Monthly", custom_name: "" }])).toContain("Monthly  ps-1");
+    expect(renderPayScheduleList([{ uuid: "ps-1", name: "Monthly", custom_name: null }])).toContain("Monthly  ps-1");
   });
 
   test("says so when there are no pay schedules", () => {

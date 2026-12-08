@@ -1,5 +1,5 @@
 // Generic text-rendering helpers for `--human` output: aligned key-value blocks and
-// simple columnar tables. Kept dependency-free and color-agnostic so command renderers
+// simple columnar tables. Kept color-agnostic, with no dependencies beyond the output module, so command renderers
 // can compose them; callers decide section titles, ordering, and which fields to show.
 
 import { formatHuman } from "./output.ts";
