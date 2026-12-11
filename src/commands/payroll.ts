@@ -8,7 +8,7 @@ import { malformedResponse } from "../lib/errors.ts";
 import { ExitCode } from "../lib/exit-codes.ts";
 import { type GlobalFlags, readGlobalFlags } from "../lib/global-flags.ts";
 import { toResult } from "../lib/handle-api-error.ts";
-import { kvLines, table } from "../lib/human.ts";
+import { kvLines, listTable, table } from "../lib/human.ts";
 import { multiLocationHoursPrecheck } from "../lib/multi-location.ts";
 import type { BlockedOn } from "../lib/output.ts";
 import { withPageParams } from "../lib/pagination.ts";
@@ -1335,7 +1335,37 @@ export function payrollUpdateHandler(
   };
 }
 
-function payrollListHandler(opts: PayrollListOpts): CommandHandler {
+function payrollType(p: Record<string, unknown>): string | null {
+  if (p.external === true) return "external";
+  if (typeof p.off_cycle !== "boolean") return null;
+  return p.off_cycle ? "off-cycle" : "regular";
+}
+
+/** Render `payroll list` as one row per payroll. The Gross column appears only when some payroll
+ * carries totals (`--include totals`), so a plain list doesn't show an empty column. */
+export function renderPayrollList(data: unknown): string {
+  const payrolls = Array.isArray(data) ? data.filter(isRecord) : [];
+  const hasTotals = payrolls.some((p) => isRecord(p.totals));
+  const headers = ["UUID", "Check date", "Pay period", "Type", "Status", ...(hasTotals ? ["Gross"] : [])];
+  return listTable(
+    Array.isArray(data) ? payrolls : data,
+    headers,
+    (p) => {
+      const period = isRecord(p.pay_period) ? p.pay_period : undefined;
+      const row = [
+        p.uuid ?? p.payroll_uuid,
+        p.check_date,
+        period?.start_date && period?.end_date ? `${period.start_date} to ${period.end_date}` : null,
+        payrollType(p),
+        payrollStatus(p),
+      ];
+      return hasTotals ? [...row, isRecord(p.totals) ? p.totals.gross_pay : null] : row;
+    },
+    "No payrolls match these filters.",
+  );
+}
+
+export function payrollListHandler(opts: PayrollListOpts): CommandHandler {
   return async ({ globals }) => {
     const parsed = buildPayrollListQuery(opts);
     if (!parsed.ok) {
@@ -1346,11 +1376,13 @@ function payrollListHandler(opts: PayrollListOpts): CommandHandler {
       };
     }
 
-    return fetchCompanyResource(
+    const result = await fetchCompanyResource(
       globals,
       { tokenStdin: opts.tokenStdin, companyUuid: opts.companyUuid },
       (ctx) => `/v1/companies/${ctx.companyUuid}/payrolls${toQueryString(parsed.query)}`,
     );
+    if (!result.ok) return result;
+    return { ...result, human: () => renderPayrollList(result.data) };
   };
 }
 

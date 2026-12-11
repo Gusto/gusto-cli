@@ -1,6 +1,8 @@
 // Generic text-rendering helpers for `--human` output: aligned key-value blocks and
-// simple columnar tables. Kept dependency-free and color-agnostic so command renderers
+// simple columnar tables. Kept color-agnostic, with no dependencies beyond the output module, so command renderers
 // can compose them; callers decide section titles, ordering, and which fields to show.
+
+import { formatHuman } from "./output.ts";
 
 type Cell = string | null | undefined;
 
@@ -24,4 +26,24 @@ export function table(headers: string[], rows: Cell[][]): string {
       .join("  ")
       .trimEnd();
   return [line(headers), ...rows.map(line)].join("\n");
+}
+
+/** Render a list response as a table, one row per object entry. Cells are stringified so a
+ * non-string value can't break the padding. An empty list renders `emptyText`; a body that isn't an
+ * array gets the same output a command without a renderer gets. */
+export function listTable(
+  data: unknown,
+  headers: string[],
+  toRow: (item: Record<string, unknown>) => unknown[],
+  emptyText: string,
+): string {
+  if (!Array.isArray(data)) return formatHuman(data);
+  const items = data.filter(
+    (d): d is Record<string, unknown> => typeof d === "object" && d !== null && !Array.isArray(d),
+  );
+  if (items.length === 0) return emptyText;
+  return table(
+    headers,
+    items.map((item) => toRow(item).map((v) => (v === null || v === undefined || v === "" ? null : String(v)))),
+  );
 }

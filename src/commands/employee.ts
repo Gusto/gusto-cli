@@ -28,6 +28,7 @@ import {
 } from "../lib/employee-address.ts";
 import { ExitCode } from "../lib/exit-codes.ts";
 import { readGlobalFlags } from "../lib/global-flags.ts";
+import { listTable } from "../lib/human.ts";
 import { partialFailure } from "../lib/handle-api-error.ts";
 import { fetchCompanyLocations, findLocationForState } from "../lib/locations.ts";
 import { parsePaginationFlags } from "../lib/pagination.ts";
@@ -1005,10 +1006,12 @@ export function employeeListHandler(opts: EmployeeListOpts): CommandHandler {
       // a `--cursor <pageN>` resume that lands on the end would otherwise emit
       // counts that under-report by pages 1..N-1.
       const coversAll = complete && pg.body.startPage === 1;
+      const data = buildEmployeeList(items, parsed.status, coversAll);
       return {
         ok: true,
-        data: buildEmployeeList(items, parsed.status, coversAll),
+        data,
         next: pg.body.surfaceNext ? next : undefined,
+        human: () => renderEmployeeList(data),
       };
     });
   };
@@ -1043,16 +1046,14 @@ export interface EmployeeBuckets {
  * precedence; a non-terminated employee is active only once onboarding is complete. */
 export function bucketEmployees(employees: EmployeeRecord[]): EmployeeBuckets {
   const buckets: EmployeeBuckets = { active: [], onboarding: [], terminated: [] };
-  for (const employee of employees) {
-    if (employee.terminated === true) {
-      buckets.terminated.push(employee);
-    } else if (employee.onboarding_status === "onboarding_completed") {
-      buckets.active.push(employee);
-    } else {
-      buckets.onboarding.push(employee);
-    }
-  }
+  for (const employee of employees) buckets[employeeState(employee)].push(employee);
   return buckets;
+}
+
+function employeeState(employee: EmployeeRecord): keyof EmployeeBuckets {
+  if (employee.terminated === true) return "terminated";
+  if (employee.onboarding_status === "onboarding_completed") return "active";
+  return "onboarding";
 }
 
 export interface EmployeeListSummary {
@@ -1066,6 +1067,33 @@ export interface EmployeeListSummary {
 export interface EmployeeListData {
   summary?: EmployeeListSummary;
   employees: EmployeeRecord[];
+}
+
+function employeeName(e: EmployeeRecord): string | null {
+  const first =
+    typeof e.preferred_first_name === "string" && e.preferred_first_name !== "" ? e.preferred_first_name : e.first_name;
+  const name = [first, e.last_name].filter((n) => typeof n === "string" && n !== "").join(" ");
+  return name || null;
+}
+
+function primaryJobTitle(e: EmployeeRecord): unknown {
+  if (!Array.isArray(e.jobs)) return null;
+  const jobs = e.jobs.filter(isObject);
+  return (jobs.find((j) => j.primary === true) ?? jobs[0])?.title;
+}
+
+export function renderEmployeeList(data: EmployeeListData): string {
+  const s = data.summary;
+  const summary = s
+    ? `${s.total} ${s.total === 1 ? "employee" : "employees"}: ${s.active} active, ${s.onboarding} onboarding, ${s.terminated} terminated (showing ${s.filter_applied})`
+    : "";
+  const rows = listTable(
+    data.employees,
+    ["Name", "UUID", "Status", "Job title", "Department"],
+    (e) => [employeeName(e), e.uuid, employeeState(e), primaryJobTitle(e), e.department],
+    "No matching employees.",
+  );
+  return [summary, rows].filter((section) => section !== "").join("\n\n");
 }
 
 /** Shape the list response: the `--status` subset in `employees`, plus a full

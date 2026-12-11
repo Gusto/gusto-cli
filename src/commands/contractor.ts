@@ -2,6 +2,7 @@ import type { Command } from "commander";
 import { fetchResource, resolveApiContext, withCompanyContext } from "../lib/api-context.ts";
 import { ALL_OPT, CURSOR_OPT, TOKEN_STDIN_OPT } from "../lib/cli-options.ts";
 import { readGlobalFlags } from "../lib/global-flags.ts";
+import { listTable } from "../lib/human.ts";
 import { toResult } from "../lib/handle-api-error.ts";
 import { isValidUuid } from "../lib/parse.ts";
 import { parsePaginationFlags } from "../lib/pagination.ts";
@@ -131,13 +132,40 @@ export function contractorPaymentsHandler(contractorUuid: string, opts: Contract
   };
 }
 
+function contractorName(c: Record<string, unknown>): string | null {
+  const person = [c.first_name, c.last_name].filter((n) => typeof n === "string" && n !== "").join(" ");
+  const business = typeof c.business_name === "string" && c.business_name !== "" ? c.business_name : null;
+  return (c.type === "Business" ? business : null) ?? (person || business);
+}
+
+export function renderContractorList(data: unknown): string {
+  return listTable(
+    data,
+    ["Name", "UUID", "Type", "Wage type", "Status", "Start date"],
+    (c) => [
+      contractorName(c),
+      c.uuid,
+      c.type,
+      c.wage_type,
+      typeof c.is_active === "boolean" ? (c.is_active ? "active" : "inactive") : null,
+      c.start_date,
+    ],
+    "No contractors.",
+  );
+}
+
 export function contractorListHandler(opts: ContractorListOpts): CommandHandler {
   return async ({ globals }) => {
     const pg = parsePaginationFlags(opts);
     if (!pg.ok) return validationFailure(pg.message, pg.blocked);
     return withCompanyContext(globals, { tokenStdin: opts.tokenStdin, companyUuid: opts.companyUuid }, async (ctx) => {
       const { items, next } = await ctx.client.paginate(`/v1/companies/${ctx.companyUuid}/contractors`, pg.body);
-      return { ok: true, data: items, next: pg.body.surfaceNext ? next : undefined };
+      return {
+        ok: true,
+        data: items,
+        next: pg.body.surfaceNext ? next : undefined,
+        human: () => renderContractorList(items),
+      };
     });
   };
 }
