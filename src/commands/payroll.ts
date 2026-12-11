@@ -893,8 +893,10 @@ Examples:
     .addHelpText(
       "after",
       `
-Company-scoped: reads /v1/companies/{company}/payrolls/blockers and returns the blockers
-array verbatim (identical to 'gusto api request GET /v1/companies/{company}/payrolls/blockers').
+Company-scoped: reads /v1/companies/{company}/payrolls/blockers. In agent mode (--agent, --json,
+or piped stdout without --human) it returns the blockers array verbatim, identical to
+'gusto api request GET /v1/companies/{company}/payrolls/blockers'. In human mode it prints a
+summary line and a table instead, unless --fields is passed.
 An empty array means the company has no outstanding blockers and can run payroll. This is a
 company-wide readiness check, distinct from per-payroll risk blockers. For per-payroll blockers,
 use 'gusto payroll list --include risk_blockers': submission blockers appear on unprocessed
@@ -1361,15 +1363,40 @@ export interface PayrollBlockersOpts {
 
 /** GET the company's payroll blockers. No payroll_uuid and no query params: the endpoint is
  * company-scoped and returns every outstanding blocker (an empty array means none). The API body is
- * passed through untouched so output matches the raw `api request GET .../payrolls/blockers`. */
+ * passed through untouched, so agent/JSON output matches the raw `api request GET .../payrolls/blockers`. */
 export function payrollBlockersHandler(opts: PayrollBlockersOpts): CommandHandler {
   return async ({ globals }) => {
-    return fetchCompanyResource(
+    const result = await fetchCompanyResource(
       globals,
       { tokenStdin: opts.tokenStdin, companyUuid: opts.companyUuid },
       (ctx) => `/v1/companies/${ctx.companyUuid}/payrolls/blockers`,
     );
+    if (!result.ok) return result;
+    return { ...result, human: () => renderPayrollBlockers(result.data) };
   };
+}
+
+function blockerText(value: unknown): string | null {
+  if (value === null || value === undefined) return null;
+  if (typeof value === "string") return value.trim() === "" ? null : value;
+  return typeof value === "number" ? String(value) : JSON.stringify(value);
+}
+
+/** Render `payroll blockers` for a terminal: a status line when there are none, otherwise a count
+ * and a key/message table. A body that isn't an array falls back to pretty JSON, and an entry with
+ * no readable key or message is shown as JSON so no blocker is hidden. */
+export function renderPayrollBlockers(data: unknown): string {
+  if (!Array.isArray(data)) return JSON.stringify(data, null, 2);
+  if (data.length === 0) return "No payroll blockers; this company can run payroll.";
+  const rows = data.map((b) => {
+    const row = isRecord(b) ? [blockerText(b.key), blockerText(b.message)] : [null, null];
+    return row.every((c) => c === null) ? [null, JSON.stringify(b)] : row;
+  });
+  const summary =
+    data.length === 1
+      ? "1 payroll blocker; resolve it before payroll can run."
+      : `${data.length} payroll blockers; resolve them before payroll can run.`;
+  return `${summary}\n\n${table(["Blocker", "Message"], rows)}`;
 }
 
 export function payrollShowHandler(payrollUuid: string | undefined, opts: PayrollShowOpts): CommandHandler {
