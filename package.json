@@ -38,7 +38,7 @@
     "postinstall": "[ ! -f scripts/install-hooks.sh ] || sh scripts/install-hooks.sh"
   },
   "dependencies": {
-    "commander": "^15.0.0",
+    "commander": "^15.1.0",
     "smol-toml": "^1.6.1"
   },
   "devDependencies": {
