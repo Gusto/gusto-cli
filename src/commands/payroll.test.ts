@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { Command } from "commander";
 import { type ApiClient, PollTimeoutError } from "../lib/api-client.ts";
 import { ExitCode } from "../lib/exit-codes.ts";
 import { routeFetch, stubApiClient, stubGlobalFetch, TEST_CONTEXT } from "../lib/test-support.ts";
@@ -14,6 +15,7 @@ import {
   isPayrollCalculationFailed,
   payrollReceiptHandler,
   type PayrollUpdateBody,
+  registerPayrollCommand,
   renderPayrollShow,
 } from "./payroll.ts";
 
@@ -56,6 +58,28 @@ describe("buildPayrollShowQuery", () => {
     for (const raw of [",", " ", "\n", ", ,"]) {
       expect(buildPayrollShowQuery({ include: raw })).toEqual({ ok: true, query: {} });
     }
+  });
+});
+
+describe("payroll show --help", () => {
+  function showHelp(): string {
+    const program = new Command();
+    registerPayrollCommand(program);
+    const show = program.commands.find((c) => c.name() === "payroll")?.commands.find((c) => c.name() === "show");
+    expect(show).toBeDefined();
+    let out = "";
+    show?.configureOutput({ writeOut: (str) => (out += str) });
+    show?.outputHelp();
+    return out;
+  }
+
+  test("says totals come back by default once calculated, not only via --include", () => {
+    const help = showHelp();
+    expect(help).toContain("totals come back once calculated");
+    expect(help).toContain("totals come back by default once the payroll has been calculated");
+    expect(help).toContain("An uncalculated draft returns");
+    expect(help).not.toContain("returned only when you request them with --include");
+    expect(help).not.toContain("totals and taxes are opt-in");
   });
 });
 
@@ -963,7 +987,7 @@ describe("executePayrollCalculate", () => {
     expect(result.ok).toBe(true);
     if (!result.ok) throw new Error("expected success");
     expect(result.data).toMatchObject({ status: "calculating", payroll_uuid: PAYROLL });
-    expect(typeof (result.data as { note: string }).note).toBe("string");
+    expect((result.data as { note: string }).note).toContain("'gusto payroll show <payroll_uuid>'.");
   });
 
   test("a processing_failed status stops the poll and yields calculate_failed with the errors", async () => {
@@ -1052,6 +1076,7 @@ describe("executePayrollCalculate", () => {
     expect(result.ok).toBe(false);
     if (result.ok) throw new Error("expected failure");
     expect(result.error.code).toBe("calculate_timeout");
+    expect(result.error.message).toContain(`'gusto payroll show ${PAYROLL}'`);
     expect(result.exitCode).toBe(ExitCode.Timeout);
     const details = result.error.details as { attempts: number; last?: unknown };
     expect(details.attempts).toBe(0);
