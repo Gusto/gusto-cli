@@ -8,7 +8,7 @@ import { malformedResponse } from "../lib/errors.ts";
 import { ExitCode } from "../lib/exit-codes.ts";
 import { type GlobalFlags, readGlobalFlags } from "../lib/global-flags.ts";
 import { toResult } from "../lib/handle-api-error.ts";
-import { kvLines, listTable, table } from "../lib/human.ts";
+import { cell, kvLines, listTable, table } from "../lib/human.ts";
 import { multiLocationHoursPrecheck } from "../lib/multi-location.ts";
 import type { BlockedOn } from "../lib/output.ts";
 import { withPageParams } from "../lib/pagination.ts";
@@ -239,18 +239,11 @@ interface PayrollShowResponse {
 /** Human-readable status from the two state fields the API actually returns (there is no
  * `processing_status` field on the payroll). `processed` wins; otherwise `calculated_at` marks a
  * calculated-but-unprocessed draft; otherwise it's an unprocessed draft. */
-function payrollStatus(p: PayrollShowResponse): string | null {
+function payrollStatus(p: { processed?: unknown; calculated_at?: unknown }): string | null {
   if (p.processed === true) return "processed";
   if (p.calculated_at) return "calculated";
   if (p.processed === false) return "unprocessed";
   return null;
-}
-
-/** Coerce an untrusted scalar to a table cell: null/undefined stay blank, anything else is
- * stringified. Guards the renderer against a non-string value (e.g. a numeric gross_pay) that would
- * otherwise throw when `table` calls `.padEnd` on it. */
-function cell(value: unknown): string | null {
-  return value === null || value === undefined ? null : String(value);
 }
 
 const UNSAFE_NAME_CHARS = /[\p{Cc}\u2028\u2029\u202a-\u202e\u2066-\u2069]+/gu;
@@ -267,7 +260,7 @@ function employeeName(c: PayrollShowComp): string | null {
 
 /** Render `payroll show` as human key-value blocks plus a compensation table. The API body is
  * typed but not runtime-validated, so each section guards its own shape: a missing totals block is
- * dropped, non-object compensation entries are filtered out, scalar values are coerced via `cell`,
+ * dropped, non-object compensation entries are filtered out, cell values are coerced via `cell`,
  * and a non-array employee_compensations falls back to the prepare hint rather than crashing. */
 export function renderPayrollShow(data: unknown): string {
   const p = (isRecord(data) ? data : {}) as PayrollShowResponse;

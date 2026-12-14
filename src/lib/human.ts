@@ -28,9 +28,23 @@ export function table(headers: string[], rows: Cell[][]): string {
   return [line(headers), ...rows.map(line)].join("\n");
 }
 
-/** Render a list response as a table, one row per object entry. Cells are stringified so a
- * non-string value can't break the padding. An empty list renders `emptyText`; a body that isn't an
- * array gets the same output a command without a renderer gets. */
+// eslint-disable-next-line no-control-regex
+const CONTROL_CHARS = /[\x00-\x1f\x7f-\x9f]/g;
+
+/** Coerce an untrusted API value to a single-line table cell. Null, undefined and "" render blank;
+ * objects and arrays render as compact JSON. Whitespace runs collapse to one space and remaining
+ * control characters are dropped, so a value can't break row alignment or reach the terminal as
+ * an escape sequence. */
+export function cell(value: unknown): string | null {
+  if (value === null || value === undefined || value === "") return null;
+  const text = typeof value === "object" ? JSON.stringify(value) : String(value);
+  const clean = text.replace(/\s+/g, " ").replace(CONTROL_CHARS, "").trim();
+  return clean === "" ? null : clean;
+}
+
+/** Render a list response as a table, one row per object entry, with every cell passed through
+ * `cell`. An empty list renders `emptyText`; a body that isn't an array gets the same output a
+ * command without a renderer gets. */
 export function listTable(
   data: unknown,
   headers: string[],
@@ -44,6 +58,6 @@ export function listTable(
   if (items.length === 0) return emptyText;
   return table(
     headers,
-    items.map((item) => toRow(item).map((v) => (v === null || v === undefined || v === "" ? null : String(v)))),
+    items.map((item) => toRow(item).map(cell)),
   );
 }

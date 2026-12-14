@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { kvLines, listTable, table } from "./human.ts";
+import { cell, kvLines, listTable, table } from "./human.ts";
 
 describe("kvLines", () => {
   test("aligns values to the widest key with a two-space gutter", () => {
@@ -63,6 +63,36 @@ describe("table", () => {
   });
 });
 
+describe("cell", () => {
+  test("blanks null, undefined and empty strings", () => {
+    expect(cell(null)).toBeNull();
+    expect(cell(undefined)).toBeNull();
+    expect(cell("")).toBeNull();
+  });
+
+  test("stringifies numbers and booleans", () => {
+    expect(cell(12.5)).toBe("12.5");
+    expect(cell(false)).toBe("false");
+  });
+
+  test("renders objects and arrays as compact JSON", () => {
+    expect(cell({ title: "Ops" })).toBe('{"title":"Ops"}');
+    expect(cell(["a", "b"])).toBe('["a","b"]');
+  });
+
+  test("collapses newlines, tabs and space runs to one space", () => {
+    expect(cell("Line one\n\tline   two\r\n")).toBe("Line one line two");
+  });
+
+  test("strips terminal escape and other control characters", () => {
+    expect(cell("\x1b[31mRed\x1b[0m\x07\x00\x7f\x9b")).toBe("[31mRed[0m");
+  });
+
+  test("blanks a value that is only whitespace or control characters", () => {
+    expect(cell(" \n\x1b ")).toBeNull();
+  });
+});
+
 describe("listTable", () => {
   const headers = ["Name", "UUID"];
   const toRow = (item: Record<string, unknown>) => [item.name, item.uuid];
@@ -78,6 +108,26 @@ describe("listTable", () => {
 
   test("blanks null, undefined and empty-string cells", () => {
     expect(listTable([{ name: "", uuid: "u-1" }], headers, toRow, "none")).toBe("Name  UUID\n      u-1");
+  });
+
+  test("keeps rows aligned when a value carries newlines or escape sequences", () => {
+    expect(
+      listTable(
+        [
+          { name: "Acme\nCorp\x1b[2J", uuid: "u-1" },
+          { name: "B", uuid: "u-2" },
+        ],
+        headers,
+        toRow,
+        "none",
+      ),
+    ).toBe(["Name          UUID", "Acme Corp[2J  u-1", "B             u-2"].join("\n"));
+  });
+
+  test("renders object and array cells as compact JSON", () => {
+    expect(listTable([{ name: { first: "A" }, uuid: [1, 2] }], headers, toRow, "none")).toBe(
+      'Name           UUID\n{"first":"A"}  [1,2]',
+    );
   });
 
   test("falls back to pretty JSON for a body that isn't an array", () => {
