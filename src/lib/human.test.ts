@@ -88,6 +88,15 @@ describe("cell", () => {
     expect(cell("\x1b[31mRed\x1b[0m\x07\x00\x7f\x9b")).toBe("[31mRed[0m");
   });
 
+  test("strips bidi overrides and invisible format characters", () => {
+    expect(cell("\u202eAlex\u202c")).toBe("Alex");
+    expect(cell("Al\u200bex\u2066\u2069\u200e\u00ad\ufeff\u{e0041}")).toBe("Alex");
+  });
+
+  test("keeps zero-width joiners so emoji sequences survive", () => {
+    expect(cell("\u{1f469}\u200d\u{1f4bb}")).toBe("\u{1f469}\u200d\u{1f4bb}");
+  });
+
   test("blanks a value that is only whitespace or control characters", () => {
     expect(cell(" \n\x1b ")).toBeNull();
   });
