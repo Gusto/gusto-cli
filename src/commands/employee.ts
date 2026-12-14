@@ -1101,9 +1101,12 @@ export function renderEmployeeList(data: EmployeeListData): string {
  * `coversAll` is true, meaning `items` represents the entire company roster (the
  * walk started at page 1 *and* reached the end). A partial page or a cursor-resumed
  * walk yields `summary === undefined` so the partial counts are never mistaken for
- * company totals. A non-array body (empty or malformed 200) yields an empty list. */
+ * company totals. A non-array body (empty or malformed 200) yields an empty list, and non-object
+ * entries are dropped before counting so the summary and the rows describe the same records. */
 export function buildEmployeeList(body: unknown, status: EmployeeStatus, coversAll: boolean): EmployeeListData {
-  const employees = Array.isArray(body) ? (body as EmployeeRecord[]) : [];
+  const employees = Array.isArray(body)
+    ? body.filter((e): e is EmployeeRecord => isObject(e) && !Array.isArray(e))
+    : [];
   const buckets = bucketEmployees(employees);
   const selected = status === "all" ? employees : buckets[status];
   if (!coversAll) return { employees: selected };

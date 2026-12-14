@@ -157,6 +157,16 @@ describe("buildEmployeeList", () => {
     expect(employees).toHaveLength(0);
   });
 
+  test("non-object entries are dropped before counting, so summary and rows agree", () => {
+    const body = [null, "x", [1], { uuid: "e-1", onboarding_status: "onboarding_completed" }];
+    const data = buildEmployeeList(body, "all", true);
+    expect(data.summary).toEqual({ total: 1, active: 1, onboarding: 0, terminated: 0, filter_applied: "all" });
+    expect(data.employees).toEqual([{ uuid: "e-1", onboarding_status: "onboarding_completed" }]);
+    expect(renderEmployeeList(data)).toBe(
+      "1 employee: 1 active, 0 onboarding, 0 terminated (showing all)\n\nName  UUID  Status  Job title  Department\n      e-1   active",
+    );
+  });
+
   // coversAll=false is what the handler passes for partial pages and for cursor-resumed
   // walks (where the walk reached the end but didn't start at page 1). Summary must be
   // absent so consumers don't read partial counts as company totals.
