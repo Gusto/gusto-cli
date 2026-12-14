@@ -218,6 +218,16 @@ describe("renderPayrollShow", () => {
     expect(out).toMatch(/^ +ee-2 +20\.00$/m);
   });
 
+  test("strips invisible format characters so look-alike names render identically", () => {
+    const out = renderPayrollShow({
+      uuid: "pay-1",
+      employee_compensations: [
+        { employee_uuid: "ee-1", first_name: "Al\u200bex", last_name: "Rivera\ufeff", gross_pay: "10.00" },
+      ],
+    });
+    expect(out).toMatch(/^Alex Rivera +ee-1 +10\.00$/m);
+  });
+
   test("renders a named row with no UUID", () => {
     const out = renderPayrollShow({
       uuid: "pay-1",

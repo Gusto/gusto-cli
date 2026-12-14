@@ -246,10 +246,8 @@ function payrollStatus(p: { processed?: unknown; calculated_at?: unknown }): str
   return null;
 }
 
-const UNSAFE_NAME_CHARS = /[\p{Cc}\u2028\u2029\u202a-\u202e\u2066-\u2069]+/gu;
-
 function cleanNamePart(part: unknown): string {
-  return typeof part === "string" ? part.replace(UNSAFE_NAME_CHARS, " ").trim() : "";
+  return typeof part === "string" ? (cell(part) ?? "") : "";
 }
 
 function employeeName(c: PayrollShowComp): string | null {
