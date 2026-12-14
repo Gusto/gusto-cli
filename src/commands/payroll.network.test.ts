@@ -16,6 +16,7 @@ import {
   payrollPrepareHandler,
   payrollShowHandler,
   payrollUpdateHandler,
+  renderPayrollBlockers,
 } from "./payroll.ts";
 
 let restore: () => void = () => {};
@@ -192,6 +193,27 @@ describe("payrollBlockersHandler", () => {
     expect(result.ok).toBe(true);
     if (!result.ok) throw new Error("expected success");
     expect(result.data).toEqual([]);
+    expect(result.human?.()).toBe("No payroll blockers; this company can run payroll.");
+  });
+
+  test("renders blockers as a count and a key/message table in human mode", async () => {
+    const blockers = [
+      { key: "bank_account_unverified", message: "Verify the company bank account" },
+      { key: "missing_signatory", message: "Add a signatory" },
+    ];
+    stub((u) => (u.includes("/payrolls/blockers") ? { status: 200, body: blockers } : { status: 404 }));
+    const result = await payrollBlockersHandler(auth)(ctx);
+    if (!result.ok) throw new Error("expected success");
+    expect(result.data).toEqual(blockers);
+    expect(result.human?.()).toBe(
+      [
+        "2 payroll blockers; resolve them before payroll can run.",
+        "",
+        "Blocker                  Message",
+        "bank_account_unverified  Verify the company bank account",
+        "missing_signatory        Add a signatory",
+      ].join("\n"),
+    );
   });
 
   test("--company-uuid overrides the company in the path", async () => {
@@ -727,5 +749,37 @@ describe("payrollUpdateHandler", () => {
     if (result.ok) throw new Error("expected failure");
     expect(result.error.code).toBe("malformed_response");
     expect(s.calls.filter((c) => c.method === "PUT")).toHaveLength(0);
+  });
+});
+
+describe("renderPayrollBlockers", () => {
+  test("uses the singular for one blocker", () => {
+    expect(renderPayrollBlockers([{ key: "k", message: "m" }])).toStartWith(
+      "1 payroll blocker; resolve it before payroll can run.",
+    );
+  });
+
+  test("keeps a row for a malformed entry and a missing message", () => {
+    const out = renderPayrollBlockers([{ key: "only_key" }, "bare", null]);
+    expect(out).toStartWith("3 payroll blockers;");
+    expect(out).toContain("only_key");
+    expect(out).toContain('"bare"');
+    expect(out).toContain("null");
+  });
+
+  test("shows a structured message or an unrecognized entry as JSON instead of a blank row", () => {
+    const out = renderPayrollBlockers([
+      { key: "structured", message: { text: "nested" } },
+      { error_key: "other_shape" },
+      { key: "", message: "  " },
+    ]);
+    expect(out).toContain('{"text":"nested"}');
+    expect(out).toContain('{"error_key":"other_shape"}');
+    expect(out).toContain('{"key":"","message":"  "}');
+    expect(out).not.toContain("[object Object]");
+  });
+
+  test("falls back to JSON when the body isn't an array", () => {
+    expect(renderPayrollBlockers({ unexpected: true })).toBe(JSON.stringify({ unexpected: true }, null, 2));
   });
 });
