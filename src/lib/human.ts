@@ -37,13 +37,14 @@ const INVISIBLE_CHARS =
 const CONTROL_CHARS = /[\x00-\x1f\x7f-\x9f]/g;
 
 /** Coerce an untrusted API value to a single-line table cell. Null, undefined and "" render blank;
- * objects and arrays render as compact JSON. Whitespace runs collapse to one space, and control,
- * bidi and invisible format characters are dropped, so a value can't break row alignment, reorder
- * a row, pass for a different value or reach the terminal as an escape sequence. */
+ * objects and arrays render as compact JSON. Control characters become a space, whitespace runs
+ * collapse to one space, and bidi and invisible format characters are dropped, so a value can't
+ * break row alignment, reorder a row, pass for a different value or reach the terminal as an
+ * escape sequence. */
 export function cell(value: unknown): string | null {
   if (value === null || value === undefined || value === "") return null;
   const text = typeof value === "object" ? JSON.stringify(value) : String(value);
-  const clean = text.replace(INVISIBLE_CHARS, "").replace(/\s+/g, " ").replace(CONTROL_CHARS, "").trim();
+  const clean = text.replace(INVISIBLE_CHARS, "").replace(CONTROL_CHARS, " ").replace(/\s+/g, " ").trim();
   return clean === "" ? null : clean;
 }
 

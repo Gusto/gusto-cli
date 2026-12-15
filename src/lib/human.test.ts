@@ -84,8 +84,13 @@ describe("cell", () => {
     expect(cell("Line one\n\tline   two\r\n")).toBe("Line one line two");
   });
 
-  test("strips terminal escape and other control characters", () => {
-    expect(cell("\x1b[31mRed\x1b[0m\x07\x00\x7f\x9b")).toBe("[31mRed[0m");
+  test("replaces terminal escape and other control characters with a space", () => {
+    expect(cell("\x1b[31mRed\x1b[0m\x07\x00\x7f\x9b")).toBe("[31mRed [0m");
+  });
+
+  test("keeps the word break a control character stood in for, without doubling spaces", () => {
+    expect(cell("Ana\x1fMaria")).toBe("Ana Maria");
+    expect(cell("Acme \x00 Corp")).toBe("Acme Corp");
   });
 
   test("strips bidi overrides and invisible format characters", () => {
@@ -130,7 +135,7 @@ describe("listTable", () => {
         toRow,
         "none",
       ),
-    ).toBe(["Name          UUID", "Acme Corp[2J  u-1", "B             u-2"].join("\n"));
+    ).toBe(["Name           UUID", "Acme Corp [2J  u-1", "B              u-2"].join("\n"));
   });
 
   test("renders object and array cells as compact JSON", () => {
