@@ -1375,6 +1375,11 @@ export function renderPayrollList(data: unknown): string {
   );
 }
 
+// The table has no room for --include sections other than totals, so it would silently drop them.
+function includesBeyondTotals(include: string | undefined): boolean {
+  return include !== undefined && splitTokens(include).some((t) => t !== "totals");
+}
+
 export function payrollListHandler(opts: PayrollListOpts): CommandHandler {
   return async ({ globals }) => {
     const parsed = buildPayrollListQuery(opts);
@@ -1392,6 +1397,7 @@ export function payrollListHandler(opts: PayrollListOpts): CommandHandler {
       (ctx) => `/v1/companies/${ctx.companyUuid}/payrolls${toQueryString(parsed.query)}`,
     );
     if (!result.ok) return result;
+    if (includesBeyondTotals(opts.include)) return result;
     return { ...result, human: () => renderPayrollList(result.data) };
   };
 }

@@ -65,4 +65,23 @@ describe("payrollListHandler", () => {
     expect(result.data).toEqual([processed]);
     expect(result.human?.()).toContain("pr-1  2026-01-16");
   });
+
+  test("keeps the table when --include asks only for totals", async () => {
+    const routed = routeFetch([{ match: "/payrolls", status: 200, body: [processed] }]);
+    restore = routed.restore;
+    const result = await payrollListHandler({ ...TEST_AUTH, include: "totals" })(TEST_CONTEXT);
+    if (!result.ok) throw new Error("expected ok");
+    expect(result.human).toBeDefined();
+  });
+
+  test("drops the table when --include asks for anything the table can't show", async () => {
+    for (const include of ["risk_blockers", "totals,risk_blockers", "taxes", "payroll_status_meta", "reversals"]) {
+      const routed = routeFetch([{ match: "/payrolls", status: 200, body: [processed] }]);
+      const result = await payrollListHandler({ ...TEST_AUTH, include })(TEST_CONTEXT);
+      routed.restore();
+      if (!result.ok) throw new Error("expected ok");
+      expect(result.data).toEqual([processed]);
+      expect(result.human).toBeUndefined();
+    }
+  });
 });
