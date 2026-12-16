@@ -8,7 +8,7 @@ import { malformedResponse } from "../lib/errors.ts";
 import { ExitCode } from "../lib/exit-codes.ts";
 import { type GlobalFlags, readGlobalFlags } from "../lib/global-flags.ts";
 import { toResult } from "../lib/handle-api-error.ts";
-import { kvLines, table } from "../lib/human.ts";
+import { cell, kvLines, listTable, table } from "../lib/human.ts";
 import { multiLocationHoursPrecheck } from "../lib/multi-location.ts";
 import type { BlockedOn } from "../lib/output.ts";
 import { withPageParams } from "../lib/pagination.ts";
@@ -239,24 +239,15 @@ interface PayrollShowResponse {
 /** Human-readable status from the two state fields the API actually returns (there is no
  * `processing_status` field on the payroll). `processed` wins; otherwise `calculated_at` marks a
  * calculated-but-unprocessed draft; otherwise it's an unprocessed draft. */
-function payrollStatus(p: PayrollShowResponse): string | null {
+function payrollStatus(p: { processed?: unknown; calculated_at?: unknown }): string | null {
   if (p.processed === true) return "processed";
   if (p.calculated_at) return "calculated";
   if (p.processed === false) return "unprocessed";
   return null;
 }
 
-/** Coerce an untrusted scalar to a table cell: null/undefined stay blank, anything else is
- * stringified. Guards the renderer against a non-string value (e.g. a numeric gross_pay) that would
- * otherwise throw when `table` calls `.padEnd` on it. */
-function cell(value: unknown): string | null {
-  return value === null || value === undefined ? null : String(value);
-}
-
-const UNSAFE_NAME_CHARS = /[\p{Cc}\u2028\u2029\u202a-\u202e\u2066-\u2069]+/gu;
-
 function cleanNamePart(part: unknown): string {
-  return typeof part === "string" ? part.replace(UNSAFE_NAME_CHARS, " ").trim() : "";
+  return typeof part === "string" ? (cell(part) ?? "") : "";
 }
 
 function employeeName(c: PayrollShowComp): string | null {
@@ -267,7 +258,7 @@ function employeeName(c: PayrollShowComp): string | null {
 
 /** Render `payroll show` as human key-value blocks plus a compensation table. The API body is
  * typed but not runtime-validated, so each section guards its own shape: a missing totals block is
- * dropped, non-object compensation entries are filtered out, scalar values are coerced via `cell`,
+ * dropped, non-object compensation entries are filtered out, cell values are coerced via `cell`,
  * and a non-array employee_compensations falls back to the prepare hint rather than crashing. */
 export function renderPayrollShow(data: unknown): string {
   const p = (isRecord(data) ? data : {}) as PayrollShowResponse;
@@ -1354,7 +1345,42 @@ export function payrollUpdateHandler(
   };
 }
 
-function payrollListHandler(opts: PayrollListOpts): CommandHandler {
+function payrollType(p: Record<string, unknown>): string | null {
+  if (p.external === true) return "external";
+  if (typeof p.off_cycle !== "boolean") return null;
+  return p.off_cycle ? "off-cycle" : "regular";
+}
+
+/** Render `payroll list` as one row per payroll. The Gross column appears only when some payroll
+ * carries totals (`--include totals`), so a plain list doesn't show an empty column. */
+export function renderPayrollList(data: unknown): string {
+  const payrolls = Array.isArray(data) ? data.filter(isRecord) : [];
+  const hasTotals = payrolls.some((p) => isRecord(p.totals));
+  const headers = ["UUID", "Check date", "Pay period", "Type", "Status", ...(hasTotals ? ["Gross"] : [])];
+  return listTable(
+    Array.isArray(data) ? payrolls : data,
+    headers,
+    (p) => {
+      const period = isRecord(p.pay_period) ? p.pay_period : undefined;
+      const row = [
+        p.uuid ?? p.payroll_uuid,
+        p.check_date,
+        period?.start_date && period?.end_date ? `${period.start_date} to ${period.end_date}` : null,
+        payrollType(p),
+        payrollStatus(p),
+      ];
+      return hasTotals ? [...row, isRecord(p.totals) ? p.totals.gross_pay : null] : row;
+    },
+    "No payrolls match these filters.",
+  );
+}
+
+// The table has no room for --include sections other than totals, so it would silently drop them.
+function includesBeyondTotals(include: string | undefined): boolean {
+  return include !== undefined && splitTokens(include).some((t) => t !== "totals");
+}
+
+export function payrollListHandler(opts: PayrollListOpts): CommandHandler {
   return async ({ globals }) => {
     const parsed = buildPayrollListQuery(opts);
     if (!parsed.ok) {
@@ -1365,11 +1391,14 @@ function payrollListHandler(opts: PayrollListOpts): CommandHandler {
       };
     }
 
-    return fetchCompanyResource(
+    const result = await fetchCompanyResource(
       globals,
       { tokenStdin: opts.tokenStdin, companyUuid: opts.companyUuid },
       (ctx) => `/v1/companies/${ctx.companyUuid}/payrolls${toQueryString(parsed.query)}`,
     );
+    if (!result.ok) return result;
+    if (includesBeyondTotals(opts.include)) return result;
+    return { ...result, human: () => renderPayrollList(result.data) };
   };
 }
 

@@ -2,6 +2,7 @@ import type { Command } from "commander";
 import { fetchCompanyResource } from "../lib/api-context.ts";
 import { CONFIRM_OPT, TOKEN_STDIN_OPT } from "../lib/cli-options.ts";
 import { readGlobalFlags } from "../lib/global-flags.ts";
+import { listTable } from "../lib/human.ts";
 import { addPayScheduleOptions, type PayScheduleCreateOpts, payScheduleCreateHandler } from "../lib/pay-schedule.ts";
 import type { BlockedOn } from "../lib/output.ts";
 import { isValidIsoDate, validateEnum } from "../lib/parse.ts";
@@ -180,13 +181,31 @@ export function terminationPeriodsHandler(opts: PayScheduleReadOpts): CommandHan
     );
 }
 
+export function renderPayScheduleList(data: unknown): string {
+  return listTable(
+    data,
+    ["Name", "UUID", "Frequency", "Anchor pay date", "Status"],
+    (ps) => [
+      typeof ps.custom_name === "string" && ps.custom_name !== "" ? ps.custom_name : ps.name,
+      ps.uuid,
+      ps.frequency,
+      ps.anchor_pay_date,
+      typeof ps.active === "boolean" ? (ps.active ? "active" : "inactive") : null,
+    ],
+    "No pay schedules.",
+  );
+}
+
 export function payScheduleListHandler(opts: PayScheduleReadOpts): CommandHandler {
-  return async ({ globals }) =>
-    fetchCompanyResource(
+  return async ({ globals }) => {
+    const result = await fetchCompanyResource(
       globals,
       { tokenStdin: opts.tokenStdin, companyUuid: opts.companyUuid },
       (ctx) => `/v1/companies/${ctx.companyUuid}/pay_schedules`,
     );
+    if (!result.ok) return result;
+    return { ...result, human: () => renderPayScheduleList(result.data) };
+  };
 }
 
 export function payScheduleAssignmentsHandler(opts: PayScheduleReadOpts): CommandHandler {

@@ -156,7 +156,7 @@ function writeHumanError(err: EnvelopeError, stderr: NodeJS.WritableStream): voi
   if (err.hint !== undefined) stderr.write(`hint: ${err.hint}\n`);
 }
 
-function formatHuman(data: unknown): string {
+export function formatHuman(data: unknown): string {
   if (data === null || data === undefined) return "";
   if (typeof data === "string") return data;
   if (typeof data === "number" || typeof data === "boolean") return String(data);

@@ -9,7 +9,12 @@ import {
   TEST_COMPANY_UUID,
 } from "../lib/test-support.ts";
 import { payScheduleCreateHandler } from "../lib/pay-schedule.ts";
-import { payScheduleAssignmentsHandler, payScheduleListHandler, payScheduleShowHandler } from "./pay-schedule.ts";
+import {
+  payScheduleAssignmentsHandler,
+  payScheduleListHandler,
+  payScheduleShowHandler,
+  renderPayScheduleList,
+} from "./pay-schedule.ts";
 
 describe("pay-schedule read handlers", () => {
   let restore: () => void = () => {};
@@ -300,5 +305,52 @@ describe("payScheduleCreateHandler write confirmation gate", () => {
     expect(result.ok).toBe(true);
     const post = s.calls.find((c) => c.method === "POST");
     expect(post?.url).toContain(`/v1/companies/${TEST_COMPANY_UUID}/pay_schedules`);
+  });
+});
+
+describe("renderPayScheduleList", () => {
+  test("shows name, uuid, frequency, anchor date and status", () => {
+    const out = renderPayScheduleList([
+      {
+        uuid: "ps-1",
+        name: "Every other week",
+        frequency: "Every other week",
+        anchor_pay_date: "2026-01-09",
+        active: true,
+      },
+      {
+        uuid: "ps-2",
+        name: "Monthly",
+        custom_name: "Salaried",
+        frequency: "Monthly",
+        anchor_pay_date: "2026-01-30",
+        active: false,
+      },
+    ]);
+    expect(out.split("\n")).toEqual([
+      "Name              UUID  Frequency         Anchor pay date  Status",
+      "Every other week  ps-1  Every other week  2026-01-09       active",
+      "Salaried          ps-2  Monthly           2026-01-30       inactive",
+    ]);
+  });
+
+  test("falls back to name when custom_name is blank", () => {
+    expect(renderPayScheduleList([{ uuid: "ps-1", name: "Monthly", custom_name: "" }])).toContain("Monthly  ps-1");
+    expect(renderPayScheduleList([{ uuid: "ps-1", name: "Monthly", custom_name: null }])).toContain("Monthly  ps-1");
+  });
+
+  test("says so when there are no pay schedules", () => {
+    expect(renderPayScheduleList([])).toBe("No pay schedules.");
+  });
+
+  test("the list handler attaches it as the human renderer", async () => {
+    const { restore } = routeFetch([{ match: "/pay_schedules", status: 200, body: [{ uuid: "ps-1" }] }]);
+    try {
+      const result = await payScheduleListHandler({ ...auth })(ctx);
+      if (!result.ok) throw new Error("expected ok");
+      expect(result.human?.()).toContain("ps-1");
+    } finally {
+      restore();
+    }
   });
 });

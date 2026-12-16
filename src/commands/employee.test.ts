@@ -5,6 +5,7 @@ import {
   buildEmployeeList,
   type EmployeeListSummary,
   parseStatus,
+  renderEmployeeList,
 } from "./employee.ts";
 
 describe("buildComplianceNudge", () => {
@@ -156,6 +157,16 @@ describe("buildEmployeeList", () => {
     expect(employees).toHaveLength(0);
   });
 
+  test("non-object entries are dropped before counting, so summary and rows agree", () => {
+    const body = [null, "x", [1], { uuid: "e-1", onboarding_status: "onboarding_completed" }];
+    const data = buildEmployeeList(body, "all", true);
+    expect(data.summary).toEqual({ total: 1, active: 1, onboarding: 0, terminated: 0, filter_applied: "all" });
+    expect(data.employees).toEqual([{ uuid: "e-1", onboarding_status: "onboarding_completed" }]);
+    expect(renderEmployeeList(data)).toBe(
+      "1 employee: 1 active, 0 onboarding, 0 terminated (showing all)\n\nName  UUID  Status  Job title  Department\n      e-1   active",
+    );
+  });
+
   // coversAll=false is what the handler passes for partial pages and for cursor-resumed
   // walks (where the walk reached the end but didn't start at page 1). Summary must be
   // absent so consumers don't read partial counts as company totals.
@@ -169,5 +180,56 @@ describe("buildEmployeeList", () => {
     const { summary, employees } = buildEmployeeList(FIXTURE, "all", false);
     expect(summary).toBeUndefined();
     expect(employees).toHaveLength(85);
+  });
+});
+
+describe("renderEmployeeList", () => {
+  const employees = [
+    {
+      uuid: "e-1",
+      first_name: "Alexander",
+      preferred_first_name: "Alex",
+      last_name: "Hamilton",
+      onboarding_status: "onboarding_completed",
+      department: "Engineering",
+      jobs: [
+        { title: "Contractor liaison", primary: false },
+        { title: "Engineer", primary: true },
+      ],
+    },
+    { uuid: "e-2", first_name: "Grace", last_name: "Hopper", terminated: true },
+  ];
+
+  test("prints the roster summary above a compact table", () => {
+    const out = renderEmployeeList(buildEmployeeList(employees, "all", true));
+    expect(out.split("\n")).toEqual([
+      "2 employees: 1 active, 0 onboarding, 1 terminated (showing all)",
+      "",
+      "Name           UUID  Status      Job title  Department",
+      "Alex Hamilton  e-1   active      Engineer   Engineering",
+      "Grace Hopper   e-2   terminated",
+    ]);
+  });
+
+  test("falls back to the first job and singularizes a one-person roster", () => {
+    const out = renderEmployeeList(
+      buildEmployeeList(
+        [{ uuid: "e-3", first_name: "Ada", onboarding_status: "onboarding_completed", jobs: [{ title: "Analyst" }] }],
+        "all",
+        true,
+      ),
+    );
+    expect(out).toStartWith("1 employee: 1 active");
+    expect(out).toContain("Ada   e-3   active  Analyst");
+  });
+
+  test("omits the summary when the walk didn't cover the whole roster", () => {
+    const out = renderEmployeeList(buildEmployeeList(employees, "all", false));
+    expect(out.startsWith("Name")).toBe(true);
+  });
+
+  test("says so when nothing matches the status filter", () => {
+    const out = renderEmployeeList(buildEmployeeList(employees, "onboarding", true));
+    expect(out.endsWith("No matching employees.")).toBe(true);
   });
 });
