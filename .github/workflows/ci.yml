@@ -34,7 +34,7 @@ jobs:
       # when .git is absent).
       - name: Package source for hosted jobs
         run: git archive --format=tar.gz -o cli-source.tar.gz HEAD
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: cli-source
           path: cli-source.tar.gz
@@ -46,7 +46,7 @@ jobs:
       - name: Create git bundle for DCO check
         if: github.event_name == 'pull_request'
         run: git bundle create pr-history.bundle HEAD
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: github.event_name == 'pull_request'
         with:
           name: pr-history
@@ -179,7 +179,7 @@ jobs:
         env:
           BUN_NO_CODESIGN_MACHO_BINARY: "1"
         run: bun run build:all
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: gusto-cli-binaries
           path: dist/gusto-*
